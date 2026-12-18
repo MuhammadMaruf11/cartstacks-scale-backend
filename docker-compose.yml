@@ -1,0 +1,87 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ecommerce_backend
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:?Set COMPOSE_DATABASE_URL in .env to the Compose PostgreSQL URL}
+      REDIS_URL: "redis://redis:6379"
+      # The container has no Docker CLI/socket: use the bundled PostgreSQL client tools, not docker-exec (overrides .env).
+      BACKUP_PG_MODE: "local"
+      BACKUP_DIR: "/var/backups/bikubuy"
+    volumes:
+      - backups:/var/backups/bikubuy
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backup-volume-init:
+        condition: service_completed_successfully
+    networks:
+      - app-network
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: ecommerce_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ecommerce}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+
+  # Redis is part of the primary application infrastructure.
+  # The application must gracefully handle temporary Redis outages.
+  redis:
+    image: redis:7-alpine
+    container_name: ecommerce_redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+
+  # Repairs ownership of the existing named volume before the non-root API starts; does not remove or recreate its data.
+  backup-volume-init:
+    image: alpine:3.24
+    user: "0:0"
+    restart: "no"
+    command: ["sh", "-ec", "mkdir -p /data && chown -R 1000:1000 /data && chmod 0750 /data"]
+    volumes:
+      - backups:/data
+
+volumes:
+  pgdata:
+    external: true
+    name: backend_pgdata
+  redisdata:
+    external: true
+    name: backend_redisdata
+  # Created automatically by docker compose (not external): holds verified database dumps.
+  backups:
+
+networks:
+  app-network:
+    driver: bridge

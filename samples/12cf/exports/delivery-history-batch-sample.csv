@@ -1,0 +1,4 @@
+Order number,Invoice number,Status,Code,Error,Recipient (masked),Attempts,Requested by,Batch,Last attempt,Sent at,Delivery ID
+BK-1001,INV-1001,SENT,,,1***@example.com,1,admin-1,batch-sample-0001,2026-11-28T10:15:00.000Z,2026-11-28T10:15:00.000Z,d-1001
+BK-1003,INV-1003,FAILED,ECONNREFUSED,Email failed: connect ECONNREFUSED,1***@example.com,2,admin-1,batch-sample-0001,2026-11-28T10:15:00.000Z,,d-1003
+BK-1005,INV-1005,UNKNOWN,ETIMEDOUT,timeout,1***@example.com,1,admin-1,batch-sample-0001,2026-11-28T10:15:00.000Z,,d-1005

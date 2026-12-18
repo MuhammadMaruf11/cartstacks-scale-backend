@@ -1,0 +1,37 @@
+# PHASE 09DA — ISOLATED, DISPOSABLE PostgreSQL for restore tests. Separate from docker-compose.yml on purpose.
+#   cp restore-test.env.example restore-test.env      (edit: set a NEW password; never reuse an application password)
+#   docker compose --env-file restore-test.env -f docker-compose.restore-test.yml up -d
+#   docker compose --env-file restore-test.env -f docker-compose.restore-test.yml down -v     # destroys everything
+#
+# Isolation: own compose project + container + network; data on tmpfs (nothing persists, nothing shared with the working
+# `pgdata`/`backups` volumes); published on 127.0.0.1 only, on port 55432 (never 5432/5433); no password default.
+name: bikubuy-restore-test
+
+services:
+  restore-pg:
+    image: postgres:16-alpine
+    container_name: bikubuy_restore_test_pg
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${RESTORE_TEST_PG_USER:-restore_admin}
+      POSTGRES_PASSWORD: ${RESTORE_TEST_PG_PASSWORD:?set RESTORE_TEST_PG_PASSWORD in restore-test.env (a new throw-away password)}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./docker/restore-test/10-disposable-marker.sql:/docker-entrypoint-initdb.d/10-disposable-marker.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    labels:
+      com.bikubuy.disposable: "true"
+      com.bikubuy.purpose: "restore-test (09D)"
+    networks:
+      - restore-test-net
+
+networks:
+  restore-test-net: {}

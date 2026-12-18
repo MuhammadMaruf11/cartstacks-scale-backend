@@ -1,0 +1,3 @@
+Order number,Order ID,Result,Reason,Invoice number
+BK-1001,o1,CREATED,,INV-202611-00001
+BK-1009,o9,SKIPPED,Order is deleted,

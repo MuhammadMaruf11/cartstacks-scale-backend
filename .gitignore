@@ -1,0 +1,35 @@
+# Dependencies & Build output
+node_modules
+dist
+coverage
+
+# Environment variables & Secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+!.env.backup-restore-verification.example
+*.secret
+*.secret.*
+/secrets/
+**/secrets/
+# The handover ZIP builder separately includes *.env.example templates and excludes real env files.
+
+# OS & Editor files
+.DS_Store
+.vscode
+.idea
+*.log
+npm-debug.log*
+
+# Local Runtime Data / Backups
+uploads
+/backups
+*.dump*
+*.backup
+*.backup.*
+*.sql.gz
+*.tar
+*.tar.gz
+# Phase 09DA: real restore-test settings (never commit)
+restore-test.env

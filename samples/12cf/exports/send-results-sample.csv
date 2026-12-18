@@ -1,0 +1,9 @@
+Reference,Order number,Invoice number,Result,Code,Reason,Recipient (masked),Attempts,Invoice issued by this run,Delivery ID,Sent at
+BK-1001,BK-1001,INV-1001,SENT,,,1***@example.com,1,yes,d-1001,2026-11-28T10:15:00.000Z
+BK-1002,BK-1002,INV-1002,ALREADY_SENT,ALREADY_SENT,"Already sent on 2026-11-20. Use ""Send again"" to send another copy.",1***@example.com,1,no,d-1002,2026-11-20T09:00:00.000Z
+BK-1003,BK-1003,INV-1003,FAILED,ECONNREFUSED,Email failed: connect ECONNREFUSED,1***@example.com,2,no,d-1003,
+BK-1004,BK-1004,INV-1004,FAILED,REJECTED,"The mail server refused this address. Correct the customer email on the order, then send again.",1***@example.com,1,no,d-1004,
+BK-1005,BK-1005,INV-1005,UNKNOWN,ETIMEDOUT,The mail server did not confirm. The invoice may or may not have reached the customer; confirm to send it again.,1***@example.com,1,no,d-1005,
+BK-1006,BK-1006,INV-1006,SKIPPED,NO_EMAIL,The order has no customer email address,,0,no,,
+BK-1007,BK-1007,INV-1007,SKIPPED,ORDER_DELETED,The order is deleted,,0,no,,
+BK-1008,BK-1008,INV-1008,NOT_ATTEMPTED,TIME_BUDGET,The time limit of this request was reached before this record. Send it again to continue.,1***@example.com,0,no,,

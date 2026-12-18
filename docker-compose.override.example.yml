@@ -1,0 +1,23 @@
+# EXAMPLE ONLY - not loaded by Docker Compose under this name, so nothing changes until you choose to use it.
+#
+# Use it ONLY when you run the backend inside the Compose "app" container (docker compose up app).
+#   cp docker-compose.override.example.yml docker-compose.override.yml
+# Compose then merges docker-compose.override.yml automatically. Values under "environment:" take precedence over the
+# same keys loaded from .env by env_file, so your host-mode .env ([A] in .env.example) can stay untouched.
+#
+# Why this is needed: .env is written for a backend running on your host (DATABASE_URL=localhost:5433,
+# BACKUP_PG_MODE=docker-exec). Inside the container, "localhost" is the container itself and there is no Docker CLI.
+services:
+  app:
+    environment:
+      # PostgreSQL service name + INTERNAL port (not localhost:5433). Keep credentials identical to your .env.
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:?Set COMPOSE_DATABASE_URL in .env to the Compose PostgreSQL URL}
+      BACKUP_PG_MODE: "local"
+      BACKUP_DIR: "/var/backups/bikubuy" # = the named volume "backups" mounted by docker-compose.yml
+      BACKUP_REHEARSAL: "auto"
+      # Rehearsal in local mode restores into a database that must ALREADY exist, e.g. create it once with:
+      #   docker exec ecommerce_postgres createdb -U postgres bikubuy_rehearsal
+      BACKUP_REHEARSAL_URL: ${COMPOSE_REHEARSAL_DATABASE_URL:?Set COMPOSE_REHEARSAL_DATABASE_URL to a disposable database URL}
+      # Not a backup setting, but wrong for the same reason in the container (localhost = the container itself):
+      # Redis is OPTIONAL. Uncomment only if you start the "cache" profile (docker compose --profile cache up -d):
+      # REDIS_URL: "redis://redis:6379"

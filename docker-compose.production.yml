@@ -1,0 +1,140 @@
+# Production API container. PostgreSQL, Redis, CORS origins, and provider credentials
+# are supplied by the deployment platform; database/JWT secrets are mounted as files.
+name: bikubuy-production
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bikubuy-backend:production
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-4000}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      DATABASE_URL_FILE: /run/secrets/database_url
+      JWT_ACCESS_SECRET_FILE: /run/secrets/jwt_access_secret
+      JWT_REFRESH_SECRET_FILE: /run/secrets/jwt_refresh_secret
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS through the deployment environment}
+      WEB_APP_URL: ${WEB_APP_URL:?Set WEB_APP_URL through the deployment environment}
+      AUTH_COOKIE_MODE: ${AUTH_COOKIE_MODE:?Set AUTH_COOKIE_MODE explicitly for production}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      AUTH_COOKIE_SAME_SITE: ${AUTH_COOKIE_SAME_SITE:-lax}
+      AUTH_COOKIE_DOMAIN: ${AUTH_COOKIE_DOMAIN:-}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:?Set Cloudinary values through the deployment secret manager}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:?Set Cloudinary values through the deployment secret manager}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:?Set Cloudinary values through the deployment secret manager}
+      CLOUDINARY_BASE_FOLDER: ${CLOUDINARY_BASE_FOLDER:-ecommerce}
+      BKASH_SANDBOX: ${BKASH_SANDBOX:-false}
+      BKASH_APP_KEY: ${BKASH_APP_KEY:-}
+      BKASH_APP_SECRET: ${BKASH_APP_SECRET:-}
+      BKASH_USERNAME: ${BKASH_USERNAME:-}
+      BKASH_PASSWORD: ${BKASH_PASSWORD:-}
+      SSLCOMMERZ_SANDBOX: ${SSLCOMMERZ_SANDBOX:-false}
+      SSLCOMMERZ_STORE_ID: ${SSLCOMMERZ_STORE_ID:-}
+      SSLCOMMERZ_STORE_PASSWORD: ${SSLCOMMERZ_STORE_PASSWORD:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Bikubuy}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+      REDIS_URL: ${REDIS_URL:-}
+      REDIS_ENABLED: ${REDIS_ENABLED:-}
+      JOBS_WORKER: ${JOBS_WORKER:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      UPLOAD_DIR: /app/uploads
+      BACKUP_PG_MODE: local
+      BACKUP_DIR: /var/backups/bikubuy
+      BACKUP_ENABLED: ${BACKUP_ENABLED:-true}
+      BACKUP_DAILY_KEEP: ${BACKUP_DAILY_KEEP:-7}
+      BACKUP_WEEKLY_KEEP: ${BACKUP_WEEKLY_KEEP:-8}
+      BACKUP_MANUAL_KEEP: ${BACKUP_MANUAL_KEEP:-10}
+      BACKUP_TIMEOUT_MS: ${BACKUP_TIMEOUT_MS:-7200000}
+      BACKUP_REMOTE_ENABLED: ${BACKUP_REMOTE_ENABLED:-true}
+      BACKUP_REMOTE_ENDPOINT: ${BACKUP_REMOTE_ENDPOINT:?Set the Cloudflare R2 S3 endpoint}
+      BACKUP_REMOTE_BUCKET: ${BACKUP_REMOTE_BUCKET:?Set the private Cloudflare R2 bucket}
+      BACKUP_REMOTE_REGION: ${BACKUP_REMOTE_REGION:-auto}
+      BACKUP_REMOTE_PREFIX: ${BACKUP_REMOTE_PREFIX:-bikubuy/database}
+      BACKUP_REMOTE_RETRY_LIMIT: ${BACKUP_REMOTE_RETRY_LIMIT:-3}
+      BACKUP_REMOTE_TIMEOUT_MS: ${BACKUP_REMOTE_TIMEOUT_MS:-600000}
+      BACKUP_REMOTE_PART_SIZE_MB: ${BACKUP_REMOTE_PART_SIZE_MB:-64}
+      BACKUP_REMOTE_ACCESS_KEY_ID_FILE: /run/secrets/backup_r2_access_key_id
+      BACKUP_REMOTE_SECRET_ACCESS_KEY_FILE: /run/secrets/backup_r2_secret_access_key
+      BACKUP_ENCRYPTION_KEY_FILE: /run/secrets/backup_encryption_key
+      BACKUP_ENCRYPTION_KEYRING_FILE: /run/secrets/backup_encryption_keyring
+      BACKUP_ENCRYPTION_KEY_VERSION: ${BACKUP_ENCRYPTION_KEY_VERSION:?Set the active backup encryption key version}
+      BACKUP_REHEARSAL: off
+      BACKUP_SCHEDULE_UTC_HOUR: ${BACKUP_SCHEDULE_UTC_HOUR:-21}
+      BACKUP_WEEKLY_UTC_DAY: ${BACKUP_WEEKLY_UTC_DAY:-0}
+      DB_BACKUP_SCHEDULE_ENABLED: ${DB_BACKUP_SCHEDULE_ENABLED:-true}
+      BACKUP_RESTORE_REHEARSAL_ENABLED: ${BACKUP_RESTORE_REHEARSAL_ENABLED:-true}
+      BACKUP_RESTORE_REHEARSAL_UTC_HOUR: ${BACKUP_RESTORE_REHEARSAL_UTC_HOUR:-22}
+      BACKUP_RESTORE_REHEARSAL_UTC_DAY: ${BACKUP_RESTORE_REHEARSAL_UTC_DAY:-0}
+      BACKUP_RESTORE_REHEARSAL_RETRY_LIMIT: ${BACKUP_RESTORE_REHEARSAL_RETRY_LIMIT:-1}
+      BACKUP_RESTORE_REHEARSAL_RETRY_MINUTES: ${BACKUP_RESTORE_REHEARSAL_RETRY_MINUTES:-120}
+      RESTORE_TEST_MARKER: bikubuy-disposable-restore-env-v1
+      RESTORE_TEST_ADMIN_URL_FILE: /run/secrets/restore_test_admin_url
+      RESTORE_TEST_NEON_APPROVED_HOST: ${RESTORE_TEST_NEON_APPROVED_HOST:?Set the exact dedicated Neon recovery host}
+      RESTORE_TEST_ALLOWED_TARGETS: ${RESTORE_TEST_ALLOWED_TARGETS:?Set the exact dedicated Neon recovery host:port allowlist}
+      RESTORE_TEST_TIMEOUT_MS: ${RESTORE_TEST_TIMEOUT_MS:-3600000}
+      RESTORE_TEST_PSQL_PATH: psql
+      RESTORE_TEST_PG_RESTORE_PATH: pg_restore
+    secrets:
+      - database_url
+      - jwt_access_secret
+      - jwt_refresh_secret
+      - backup_r2_access_key_id
+      - backup_r2_secret_access_key
+      - backup_encryption_key
+      - backup_encryption_keyring
+      - restore_test_admin_url
+    volumes:
+      - backups:/var/backups/bikubuy
+    depends_on:
+      backup-volume-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  # One-shot init repairs named-volume ownership on first use and for existing volumes without deleting data.
+  backup-volume-init:
+    image: alpine:3.24
+    user: "0:0"
+    restart: "no"
+    command: ["sh", "-ec", "mkdir -p /data && chown -R 1000:1000 /data && chmod 0750 /data"]
+    volumes:
+      - backups:/data
+
+secrets:
+  database_url:
+    file: ${DATABASE_URL_SECRET_FILE:?Set DATABASE_URL_SECRET_FILE to a protected secret file path}
+  jwt_access_secret:
+    file: ${JWT_ACCESS_SECRET_FILE:?Set JWT_ACCESS_SECRET_FILE to a protected secret file path}
+  jwt_refresh_secret:
+    file: ${JWT_REFRESH_SECRET_FILE:?Set JWT_REFRESH_SECRET_FILE to a protected secret file path}
+  backup_r2_access_key_id:
+    file: ${BACKUP_REMOTE_ACCESS_KEY_ID_FILE:?Set the protected R2 access-key file path}
+  backup_r2_secret_access_key:
+    file: ${BACKUP_REMOTE_SECRET_ACCESS_KEY_FILE:?Set the protected R2 secret-key file path}
+  backup_encryption_key:
+    file: ${BACKUP_ENCRYPTION_KEY_FILE:?Set the protected AES-256 key file path}
+  backup_encryption_keyring:
+    file: ${BACKUP_ENCRYPTION_KEYRING_FILE:?Set the protected encryption key-ring JSON file path}
+  restore_test_admin_url:
+    file: ${RESTORE_TEST_ADMIN_URL_SECRET_FILE:?Set the protected separate Neon recovery admin URL file path}
+
+volumes:
+  backups:

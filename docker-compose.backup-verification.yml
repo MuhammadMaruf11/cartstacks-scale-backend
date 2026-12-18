@@ -1,0 +1,85 @@
+# Isolated Phase 09 backup/restore verification stack.
+# Always invoke with --project-name bikubuy-backup-verification and this file explicitly.
+name: bikubuy-backup-verification
+
+services:
+  verification-source-pg:
+    image: postgres:16-alpine
+    container_name: bikubuy_backup_verify_source_pg
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${SOURCE_PG_USER:?Set SOURCE_PG_USER in .env.backup-restore-verification}
+      POSTGRES_PASSWORD: ${SOURCE_PG_PASSWORD:?Generate a disposable SOURCE_PG_PASSWORD}
+      POSTGRES_DB: bikubuy_verification_source
+    ports:
+      - "127.0.0.1:45431:5432"
+    volumes:
+      - source-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    labels:
+      com.bikubuy.disposable: "true"
+      com.bikubuy.purpose: "phase-09-backup-verification-source"
+    networks:
+      source-net:
+        aliases: [verification-source-pg]
+
+  verification-restore-pg:
+    image: postgres:16-alpine
+    container_name: bikubuy_backup_verify_restore_pg
+    restart: "no"
+    environment:
+      POSTGRES_USER: restore_admin
+      POSTGRES_PASSWORD: ${RESTORE_TEST_PG_PASSWORD:?Generate a different disposable RESTORE_TEST_PG_PASSWORD}
+      POSTGRES_DB: postgres
+    ports:
+      - "127.0.0.1:45432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./docker/restore-test/10-disposable-marker.sql:/docker-entrypoint-initdb.d/10-disposable-marker.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    labels:
+      com.bikubuy.disposable: "true"
+      com.bikubuy.purpose: "phase-09-harness-owned-restore-target"
+      com.bikubuy.restore-marker: ${RESTORE_TEST_MARKER:?The exact disposable marker is required}
+    networks:
+      restore-net:
+        aliases: [verification-restore-pg]
+
+  verification-bootstrap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: verification-bootstrap
+    image: bikubuy-backup-verification-bootstrap:local
+    container_name: bikubuy_backup_verify_bootstrap
+    restart: "no"
+    environment:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://${SOURCE_PG_USER:?Set SOURCE_PG_USER}:${SOURCE_PG_PASSWORD:?Set SOURCE_PG_PASSWORD}@verification-source-pg:5432/bikubuy_verification_source?schema=public
+      REDIS_ENABLED: "false"
+    command: ["sh", "-ec", "npx prisma migrate deploy && npx prisma db seed"]
+    depends_on:
+      verification-source-pg:
+        condition: service_healthy
+    networks: [source-net]
+    labels:
+      com.bikubuy.disposable: "true"
+      com.bikubuy.purpose: "phase-09-synthetic-source-bootstrap"
+
+networks:
+  source-net:
+    driver: bridge
+  restore-net:
+    driver: bridge
+
+volumes:
+  source-data: {}

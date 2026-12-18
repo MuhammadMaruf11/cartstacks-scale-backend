@@ -1,0 +1,464 @@
+{
+  "version": 1,
+  "algorithm": "sha256 of migration.sql bytes (sha256Lf = after CRLF->LF)",
+  "note": "Locks the migration files as of Finalization Serial 01. Never edit an entry to make a check pass: a migration that is applied somewhere must not change. New migrations are appended with `node scripts/migration-checksums.mjs --add-new`.",
+  "retired": [],
+  "knownEdits": [
+    {
+      "migration": "20261103095556_sync_database",
+      "status": "APPROVED_FRESH_DATABASE_ONLY",
+      "reported": [
+        {
+          "label": "ORIGINAL_GIT_VERSION (unguarded DROP INDEX; commit 81308d3)",
+          "sha256": "3faaee7717e05da6c2ec43757780f9bac2b5a93b66068ee567be5f5e0afedb6f"
+        }
+      ],
+      "currentSha256": "e604ed9a7c978b5973e8d844ca39398dd03ebd772fcafcabf8f88f501afbb4c2",
+      "ownerDisposition": {
+        "approvedBy": "Project owner",
+        "approvedOn": "2026-12-13",
+        "scope": "First V1 production deployment is to a newly provisioned empty VPS PostgreSQL database; no prior production database exists.",
+        "ownerStatement": "The migration was manually corrected during development, migration history folder naming was corrected, and local migration state and checksums were subsequently verified. No production database has existed.",
+        "existingDatabasePolicy": "This disposition applies only to the fresh production database. Existing databases still require current read-only migration diagnostics and evidence-based reconciliation."
+      },
+      "note": "The conditional DROP INDEX supports the canonical fresh-database chain because the index is introduced later. The owner approved fresh-database-only release treatment; this does not assert prior production application or resolve any existing database history."
+    },
+    {
+      "migration": "20261027180000_add_delivery_weight_bands",
+      "status": "APPROVED_FRESH_DATABASE_ONLY",
+      "reported": [
+        {
+          "label": "ORIGINAL_SHIPPED (reported; bytes not available in the supplied tree)",
+          "sha256": "7ee8e1c919403bde0c4184703f03793b334650e5a1e9005756bcc07c53c42d6b"
+        },
+        {
+          "label": "N_VARIANT (proven: CRLF ALTER TABLE statement only, no header, no trailing newline)",
+          "sha256": "d922ff889b3cdc25fa53b6c06d7fe8b7ff3b3b933c4b40541675e11019de4a2f"
+        }
+      ],
+      "currentSha256": "46d46fa4ca97efefaac867429707868c6feba0f29d55102bd2be6ca345f1652e",
+      "ownerDisposition": {
+        "approvedBy": "Project owner",
+        "approvedOn": "2026-12-13",
+        "scope": "First V1 production deployment is to a newly provisioned empty VPS PostgreSQL database; no prior production database exists.",
+        "ownerStatement": "The migration was manually corrected during development, migration history folder naming was corrected, and local migration state and checksums were subsequently verified. No production database has existed.",
+        "existingDatabasePolicy": "This disposition applies only to the fresh production database. Existing databases still require current read-only migration diagnostics and evidence-based reconciliation."
+      },
+      "note": "The current additive SQL is used by the canonical fresh-database chain. The owner approved fresh-database-only release treatment; this does not assert prior production application or resolve any existing database history."
+    }
+  ],
+  "migrations": {
+    "20260823022726_init": {
+      "sha256": "24c5b86c488b96daddc4a59f042aebcd0f93eb60f5133068cc376e99ced96e97",
+      "sha256Lf": "24c5b86c488b96daddc4a59f042aebcd0f93eb60f5133068cc376e99ced96e97"
+    },
+    "20260829235033_add_size_model": {
+      "sha256": "07dacdd2f84eb7219e6b77c8a4f6de36b46cec886f6224256721ed32f147a1e7",
+      "sha256Lf": "07dacdd2f84eb7219e6b77c8a4f6de36b46cec886f6224256721ed32f147a1e7"
+    },
+    "20260830000738_add_is_active_to_size": {
+      "sha256": "de8884ff4f8a2f0e4d49706db2c44021f56747748398201284d8e70d5f530902",
+      "sha256Lf": "de8884ff4f8a2f0e4d49706db2c44021f56747748398201284d8e70d5f530902"
+    },
+    "20260831010000_expand_order_status_and_attributes": {
+      "sha256": "51aa88812fc567c933bf6977e58718a5f40254a4a50955eb566e1228b8bcc8cc",
+      "sha256Lf": "51aa88812fc567c933bf6977e58718a5f40254a4a50955eb566e1228b8bcc8cc"
+    },
+    "20260831011000_add_flash_sale_discount": {
+      "sha256": "4866287e5e96cb84467f3306d87a9b87d64b7f5e8b920c0d338635e1c1a79e30",
+      "sha256Lf": "4866287e5e96cb84467f3306d87a9b87d64b7f5e8b920c0d338635e1c1a79e30"
+    },
+    "20260831020000_add_customer_accounts": {
+      "sha256": "a1f210069a851795429fe4ff2d4e4ad1b1242c96ff60dc0acb4e2e872aa3b2d5",
+      "sha256Lf": "a1f210069a851795429fe4ff2d4e4ad1b1242c96ff60dc0acb4e2e872aa3b2d5"
+    },
+    "20260902000000_add_category_banner_relation": {
+      "sha256": "4c33eb398c0cbc23c5bd5345b0bebe5a1f7f315ea4cfa67fd7db42d1a7859495",
+      "sha256Lf": "4c33eb398c0cbc23c5bd5345b0bebe5a1f7f315ea4cfa67fd7db42d1a7859495"
+    },
+    "20260902010000_add_popup_modal_link": {
+      "sha256": "1e3e0cb9e2ad63441d618a5acd83f00b6ad5188eb3c6d2e7e3c2eaeb38063770",
+      "sha256Lf": "1e3e0cb9e2ad63441d618a5acd83f00b6ad5188eb3c6d2e7e3c2eaeb38063770"
+    },
+    "20260904040000_add_none_enum_value": {
+      "sha256": "5ea7e1fb71b1723f1465ad8495016d55358aeb73fee0b8e6cba978d0969ac37e",
+      "sha256Lf": "3169df0c20d384f6bc55c685d2ef8f7853d61d0d85e444bdcfaf482b0494c560"
+    },
+    "20260904044833_add_updated_at_to_color": {
+      "sha256": "d38071e1b8a9f09ce1234287e9acbb22c033ee653ca48db048d5d26d21e93baf",
+      "sha256Lf": "d38071e1b8a9f09ce1234287e9acbb22c033ee653ca48db048d5d26d21e93baf"
+    },
+    "20260904050000_add_delivery_charge_weight_tiers": {
+      "sha256": "4d65c9a52f996a6a0b040828ea6459ea8702e2b0d0533a2edd06198a02063d00",
+      "sha256Lf": "4d65c9a52f996a6a0b040828ea6459ea8702e2b0d0533a2edd06198a02063d00"
+    },
+    "20260904060000_add_user_address": {
+      "sha256": "e4e78df7adce52c387e88c084b3e9356beaa54760bd175ddadea5afa161ccebc",
+      "sha256Lf": "e4e78df7adce52c387e88c084b3e9356beaa54760bd175ddadea5afa161ccebc"
+    },
+    "20260906010000_add_purchase_module": {
+      "sha256": "a7485168ed8df3444361c210d58ccc88886a6003e9f849a3701ad11e13514d19",
+      "sha256Lf": "a7485168ed8df3444361c210d58ccc88886a6003e9f849a3701ad11e13514d19"
+    },
+    "20260907010000_add_password_reset_tokens": {
+      "sha256": "283d0dac5b2b9a28fc3cbfc2ece724dfd91c82b868a0f8ed8f5dc1f679257253",
+      "sha256Lf": "283d0dac5b2b9a28fc3cbfc2ece724dfd91c82b868a0f8ed8f5dc1f679257253"
+    },
+    "20260908025220_remove_stock_from_product_variation": {
+      "sha256": "c6d9d9e5fa812a3a864d308f5e9beabf3b92cd0d32f3aa01d1c3e3e96e2a8044",
+      "sha256Lf": "c6d9d9e5fa812a3a864d308f5e9beabf3b92cd0d32f3aa01d1c3e3e96e2a8044"
+    },
+    "20260909122704_add_stock_back_to_product_variation": {
+      "sha256": "3aca3cedb6ec8b98a2e30e345f8dde7389e03b8059ce3f5c3a344e2071067894",
+      "sha256Lf": "3aca3cedb6ec8b98a2e30e345f8dde7389e03b8059ce3f5c3a344e2071067894"
+    },
+    "20260911040000_sync_product_variation_stock_from_inventory": {
+      "sha256": "01f389ea32dddf22ece87dc30adc6c7655a703362435782b069258562433d8d2",
+      "sha256Lf": "01f389ea32dddf22ece87dc30adc6c7655a703362435782b069258562433d8d2"
+    },
+    "20260912030000_add_failed_delivery_order_status": {
+      "sha256": "02fa2312c2e2c8dd02b85d8a16296366b73b56b842f3989f662a28693e81f990",
+      "sha256Lf": "02fa2312c2e2c8dd02b85d8a16296366b73b56b842f3989f662a28693e81f990"
+    },
+    "20260916050000_add_contact_message_case_number": {
+      "sha256": "f01c9460543b3ae505ed6e1f0bbf301e98138bacc6367716ca5bae1fb41e378c",
+      "sha256Lf": "f01c9460543b3ae505ed6e1f0bbf301e98138bacc6367716ca5bae1fb41e378c"
+    },
+    "20260916060000_add_flash_sale_products": {
+      "sha256": "c03e251c31dd51bbe6b2bf9114847e09149d618ad36b2e691cd743fb41550a5b",
+      "sha256Lf": "c03e251c31dd51bbe6b2bf9114847e09149d618ad36b2e691cd743fb41550a5b"
+    },
+    "20260916070000_add_campaigns": {
+      "sha256": "41318594104144f7cad9fbacf50aede6f58d2416d460b0b05d9e467ce9c660a6",
+      "sha256Lf": "41318594104144f7cad9fbacf50aede6f58d2416d460b0b05d9e467ce9c660a6"
+    },
+    "20260916080000_add_admin_notifications": {
+      "sha256": "9ba155354a773a1625ef593c0feeb9c3e95e293a260b1909b5b8d30513e66068",
+      "sha256Lf": "9ba155354a773a1625ef593c0feeb9c3e95e293a260b1909b5b8d30513e66068"
+    },
+    "20260918030000_add_delivery_charge_rules": {
+      "sha256": "e26b7c59f9a12f16231d4a57b5205d68ffafc4f639a5e84a5ff5be18053abea5",
+      "sha256Lf": "e26b7c59f9a12f16231d4a57b5205d68ffafc4f639a5e84a5ff5be18053abea5"
+    },
+    "20260918040000_add_customer_delivery_coupon": {
+      "sha256": "6c67163df708bff4f96a95554734a9ac01c17d7f0cc19aabb8816fb2ef2dbc27",
+      "sha256Lf": "6c67163df708bff4f96a95554734a9ac01c17d7f0cc19aabb8816fb2ef2dbc27"
+    },
+    "20260918050000_add_newsletter_campaigns": {
+      "sha256": "ef1c2dafb77139a503c89774c852afa3024ae43978d502c50b0731eac54bcc91",
+      "sha256Lf": "ef1c2dafb77139a503c89774c852afa3024ae43978d502c50b0731eac54bcc91"
+    },
+    "20260920060000_add_order_customer_phone_index": {
+      "sha256": "5f0d441a5be4f27946c3e12b6b1abdedfdf0183f991528f5e966dbfb03962add",
+      "sha256Lf": "5f0d441a5be4f27946c3e12b6b1abdedfdf0183f991528f5e966dbfb03962add"
+    },
+    "20260920070000_checkout_delivery_campaign_fixes": {
+      "sha256": "11ca8813c89af8f75ad9739d1895699cf2194f10352cffa952189d58467ab921",
+      "sha256Lf": "11ca8813c89af8f75ad9739d1895699cf2194f10352cffa952189d58467ab921"
+    },
+    "20260927010000_add_rbac_and_notification_recipients": {
+      "sha256": "5cab930f6f3d8258f65f7735db3e4714d0506df5509da9c3fd58b5cd2bf734e6",
+      "sha256Lf": "5cab930f6f3d8258f65f7735db3e4714d0506df5509da9c3fd58b5cd2bf734e6"
+    },
+    "20260927143711_init": {
+      "sha256": "8c0ec07e6915771654672f248dff5f1ae0a4dddaaccf39d19b830c628ed9b435",
+      "sha256Lf": "8c0ec07e6915771654672f248dff5f1ae0a4dddaaccf39d19b830c628ed9b435"
+    },
+    "20260928010000_add_store_brand_and_product_published": {
+      "sha256": "64da646a975aae223268a14101105c25d40291b4f8c8a31b37b7cf5cd827959d",
+      "sha256Lf": "64da646a975aae223268a14101105c25d40291b4f8c8a31b37b7cf5cd827959d"
+    },
+    "20261003010000_dynamic_attribute_engine": {
+      "sha256": "0073d43090cc831484d490c1038244925dc93fb30731884a1a3b430cc9f3806a",
+      "sha256Lf": "0073d43090cc831484d490c1038244925dc93fb30731884a1a3b430cc9f3806a"
+    },
+    "20261005010000_media_center_permissions": {
+      "sha256": "4f8fd65060b455b249825a1b9ba4cb1f74546b78574c1a00854408e70fdd1a7f",
+      "sha256Lf": "4f8fd65060b455b249825a1b9ba4cb1f74546b78574c1a00854408e70fdd1a7f"
+    },
+    "20261010010000_shop_category_brand_ecosystem": {
+      "sha256": "01c79e42b47a414e9be3b53b52e58c437e4da56ab80b1fc661f474dbf3f33910",
+      "sha256Lf": "01c79e42b47a414e9be3b53b52e58c437e4da56ab80b1fc661f474dbf3f33910"
+    },
+    "20261015010000_unlimited_category_tree": {
+      "sha256": "99660aa6d63c4c2029e151dc8fd4dff69576eafa0ec303e40db63e90bfd6f2b2",
+      "sha256Lf": "99660aa6d63c4c2029e151dc8fd4dff69576eafa0ec303e40db63e90bfd6f2b2"
+    },
+    "20261020010000_brand_shop_seo_fields": {
+      "sha256": "2a94bb1b0965e54b455b20db6158c1fcffd6ac6e7e0132a77d230bb6cc9a5799",
+      "sha256Lf": "2a94bb1b0965e54b455b20db6158c1fcffd6ac6e7e0132a77d230bb6cc9a5799"
+    },
+    "20261027180000_add_delivery_weight_bands": {
+      "sha256": "46d46fa4ca97efefaac867429707868c6feba0f29d55102bd2be6ca345f1652e",
+      "sha256Lf": "46d46fa4ca97efefaac867429707868c6feba0f29d55102bd2be6ca345f1652e"
+    },
+    "20261101010000_reviews_and_wishlist": {
+      "sha256": "63fc74f765b310b0c3affecfd8c1caa3e41622093840dda2a245aa04009debdd",
+      "sha256Lf": "63fc74f765b310b0c3affecfd8c1caa3e41622093840dda2a245aa04009debdd"
+    },
+    "20261102010000_order_source_and_invoice_snapshot": {
+      "sha256": "884466a0e1c98a58341e91fda539af9157d74e72ecfc63d96df271ad91bb08cf",
+      "sha256Lf": "884466a0e1c98a58341e91fda539af9157d74e72ecfc63d96df271ad91bb08cf"
+    },
+    "20261103095556_sync_database": {
+      "sha256": "e604ed9a7c978b5973e8d844ca39398dd03ebd772fcafcabf8f88f501afbb4c2",
+      "sha256Lf": "e604ed9a7c978b5973e8d844ca39398dd03ebd772fcafcabf8f88f501afbb4c2"
+    },
+    "20261110010000_p6_order_indexes": {
+      "sha256": "9007bd6a70b02255d379d34844ca1b4e7174fcdeb82d0d8c7b8740d63c25cdb4",
+      "sha256Lf": "9007bd6a70b02255d379d34844ca1b4e7174fcdeb82d0d8c7b8740d63c25cdb4"
+    },
+    "20261115010000_order_platform_fee": {
+      "sha256": "805cd7fd259f305c7ea1165cff0ad13f32265c1ab9572c90b5c0fc264ce213da",
+      "sha256Lf": "805cd7fd259f305c7ea1165cff0ad13f32265c1ab9572c90b5c0fc264ce213da"
+    },
+    "20261120010000_delivery_weight_bands": {
+      "sha256": "160d54ce9bc6bd9c21beb1eca0d29b24bd54718a5dd0ef8beae9d52991b31003",
+      "sha256Lf": "160d54ce9bc6bd9c21beb1eca0d29b24bd54718a5dd0ef8beae9d52991b31003"
+    },
+    "20261201010000_accounting_basics": {
+      "sha256": "0e418b4ad0e715f300900ea5029f59d281fadc974d8e6cc0bc379194d1861b4c",
+      "sha256Lf": "0e418b4ad0e715f300900ea5029f59d281fadc974d8e6cc0bc379194d1861b4c"
+    },
+    "20261210010000_verify_delivery_band_and_fee_types": {
+      "sha256": "722e4808371f0c621d9889591f13f56217d0ec90da9bc339fb20ad8cc2794460",
+      "sha256Lf": "722e4808371f0c621d9889591f13f56217d0ec90da9bc339fb20ad8cc2794460"
+    },
+    "20261215010000_flash_sale_product_order": {
+      "sha256": "e4bd7f15dc5685c10ff226b36f0fe20726df8916469684cb38249480be905300",
+      "sha256Lf": "e4bd7f15dc5685c10ff226b36f0fe20726df8916469684cb38249480be905300"
+    },
+    "20261215020000_delivery_zone_estimates": {
+      "sha256": "7e401e776629058675260be775a583e1221ddecb98dc7ce8e07f9af67bc58bc0",
+      "sha256Lf": "7e401e776629058675260be775a583e1221ddecb98dc7ce8e07f9af67bc58bc0"
+    },
+    "20261215030000_order_origin_location": {
+      "sha256": "8df4c3728d2253373dccac2919d46ef167ac756df3a4be8f690252257babf915",
+      "sha256Lf": "8df4c3728d2253373dccac2919d46ef167ac756df3a4be8f690252257babf915"
+    },
+    "20261215040000_questions_and_review_images": {
+      "sha256": "59767f09d8104b821a8a8aa57344ede0ccfb413d218f7a24308cc03c09991bb4",
+      "sha256Lf": "59767f09d8104b821a8a8aa57344ede0ccfb413d218f7a24308cc03c09991bb4"
+    },
+    "20261215050000_product_category_canonical_url": {
+      "sha256": "619326c814ad0182885c4f80219831095a1b3dc7c937a3186cece04a4008a7f5",
+      "sha256Lf": "619326c814ad0182885c4f80219831095a1b3dc7c937a3186cece04a4008a7f5"
+    },
+    "20261220010000_newsletter_channels_and_contacts": {
+      "sha256": "f824192980e96ee5a40486490dc82a0286e57ef5411a9b0d5f44d4711671d9c3",
+      "sha256Lf": "f824192980e96ee5a40486490dc82a0286e57ef5411a9b0d5f44d4711671d9c3"
+    },
+    "20261220020000_notifications_link_dedupe_and_global_questions": {
+      "sha256": "f3ee1559759daf695b59e20dfc3b2bbe0d7b55e3761926c49883f5a3cb073bc7",
+      "sha256Lf": "f3ee1559759daf695b59e20dfc3b2bbe0d7b55e3761926c49883f5a3cb073bc7"
+    },
+    "20261220030000_sequential_order_numbers_and_failed_delivery_status": {
+      "sha256": "3bf4430c608d36ed44eea1c270adc4e01a9e93f4c618587ced66fa0b77b7bd6a",
+      "sha256Lf": "3bf4430c608d36ed44eea1c270adc4e01a9e93f4c618587ced66fa0b77b7bd6a"
+    },
+    "20261220040000_backup_records": {
+      "sha256": "fe3127faa9e8354581d27a2e85beaa5d7594814557dafd45a54c633fc639b00b",
+      "sha256Lf": "fe3127faa9e8354581d27a2e85beaa5d7594814557dafd45a54c633fc639b00b"
+    },
+    "20261221010000_notification_recipient_created_index": {
+      "sha256": "ef42117dfedc358f9bb739233fd7e3b021a7840849df898f210debfc9c641e78",
+      "sha256Lf": "ef42117dfedc358f9bb739233fd7e3b021a7840849df898f210debfc9c641e78"
+    },
+    "20261221020000_newsletter_outcome_unknown": {
+      "sha256": "acac78f3e438a1f9f823c45a13f8716dc4a2bbb024cc6feaf843cf3082794b86",
+      "sha256Lf": "acac78f3e438a1f9f823c45a13f8716dc4a2bbb024cc6feaf843cf3082794b86"
+    },
+    "20261222010000_per_shop_order_numbering": {
+      "sha256": "70697a31e2bd24b2a79a4380caf5659c1855d1bfe3ddd11496b3283cead799f4",
+      "sha256Lf": "70697a31e2bd24b2a79a4380caf5659c1855d1bfe3ddd11496b3283cead799f4"
+    },
+    "20261223010000_order_number_ci_unique": {
+      "sha256": "3a375e432c5b461f4ef9c78e18ec339009f79a0f9258187ef925cf1ad9ed1720",
+      "sha256Lf": "3a375e432c5b461f4ef9c78e18ec339009f79a0f9258187ef925cf1ad9ed1720"
+    },
+    "20261224010000_newsletter_consent_and_suppression": {
+      "sha256": "ba829f2d0eed783f8b7c4f41f87a7f02dc04fa529ae937e341975cdd50a8acb3",
+      "sha256Lf": "ba829f2d0eed783f8b7c4f41f87a7f02dc04fa529ae937e341975cdd50a8acb3"
+    },
+    "20261225010000_newsletter_claim_ownership": {
+      "sha256": "693afc5ba6b2f4286366b7342954a52a9aca89b662b4d7f30ed680de1e141cf3",
+      "sha256Lf": "693afc5ba6b2f4286366b7342954a52a9aca89b662b4d7f30ed680de1e141cf3"
+    },
+    "20261226010000_newsletter_granular_permissions": {
+      "sha256": "3fae0c9addb59bee7368b58d06f2f598e49f765af745d7767cb7e802a9420931",
+      "sha256Lf": "3fae0c9addb59bee7368b58d06f2f598e49f765af745d7767cb7e802a9420931"
+    },
+    "20261227010000_newsletter_sources_events": {
+      "sha256": "7735902acac703af7e32b7b7e098f91992e6f9df58e8f931fdf715b10a96a56b",
+      "sha256Lf": "7735902acac703af7e32b7b7e098f91992e6f9df58e8f931fdf715b10a96a56b"
+    },
+    "20261228010000_redis_independent_jobs_ratelimit": {
+      "sha256": "fb0cd0d9e65f101e4b50f71f83e1a19f6a06ee2327b41e29ae85914859418afa",
+      "sha256Lf": "fb0cd0d9e65f101e4b50f71f83e1a19f6a06ee2327b41e29ae85914859418afa"
+    },
+    "20261228020000_job_completion_ledger": {
+      "sha256": "4a98e2abbce7d2565fa4410e0aa7225a95d9820eff97bf25aa934a663f2d28cf",
+      "sha256Lf": "4a98e2abbce7d2565fa4410e0aa7225a95d9820eff97bf25aa934a663f2d28cf"
+    },
+    "20261229010000_order_idempotency_key": {
+      "sha256": "aa05f77afdc4944153ca80e34c0a6fe9d7622a127c71b110a03ccc3471fe8131",
+      "sha256Lf": "aa05f77afdc4944153ca80e34c0a6fe9d7622a127c71b110a03ccc3471fe8131"
+    },
+    "20261230010000_google_identity": {
+      "sha256": "6ec69a48bb581f5de9a504cb949b6447be7bd8b919653afeeea1d8893e7aae6f",
+      "sha256Lf": "6ec69a48bb581f5de9a504cb949b6447be7bd8b919653afeeea1d8893e7aae6f"
+    },
+    "20261231010000_order_delete_bulk_permissions": {
+      "sha256": "87a880d61d43c69d15bf6e98e997814536a923286e8bb501ba4941583217d7b5",
+      "sha256Lf": "87a880d61d43c69d15bf6e98e997814536a923286e8bb501ba4941583217d7b5"
+    },
+    "20261231020000_abandoned_cart_recovery": {
+      "sha256": "7bb0170282ba43c20322f7d5d79f5dac481af8041e7478964cfb1edfc9c58480",
+      "sha256Lf": "7bb0170282ba43c20322f7d5d79f5dac481af8041e7478964cfb1edfc9c58480"
+    },
+    "20261231030000_abandoned_cart_permissions": {
+      "sha256": "5893e6db4210f15ebf6ea2389a7f9b74874807ef8c48dc948d04bea5b91d30ac",
+      "sha256Lf": "5893e6db4210f15ebf6ea2389a7f9b74874807ef8c48dc948d04bea5b91d30ac"
+    },
+    "20261231040000_abandoned_cart_send_lease": {
+      "sha256": "90e7cb302fbd3c4333b50d7a7dbef8a9f1d48e503c0bfb609002ce33ab4ba4d5",
+      "sha256Lf": "90e7cb302fbd3c4333b50d7a7dbef8a9f1d48e503c0bfb609002ce33ab4ba4d5"
+    },
+    "20270101010000_order_import_infrastructure": {
+      "sha256": "fd39626ca4727e95a373d6a32dba68c1129bdc85f8c450649c0ae742ee83820e",
+      "sha256Lf": "fd39626ca4727e95a373d6a32dba68c1129bdc85f8c450649c0ae742ee83820e"
+    },
+    "20270102010000_incomplete_checkout_recovery": {
+      "sha256": "f3c182bcd53dc47fd3fa391be7c3eeae89b118a3de50c15d66147eac220c2a06",
+      "sha256Lf": "f3c182bcd53dc47fd3fa391be7c3eeae89b118a3de50c15d66147eac220c2a06"
+    },
+    "20270102020000_incomplete_checkout_permissions": {
+      "sha256": "bafd1d49d084793c41c104b36f3daf3fe6d5cef479954181b1ea5abcc585886d",
+      "sha256Lf": "bafd1d49d084793c41c104b36f3daf3fe6d5cef479954181b1ea5abcc585886d"
+    },
+    "20270103010000_recovery_email_single_slot": {
+      "sha256": "c6e939f0f170f12c662b73d68bfb4ce844b34b55039592158ad6a8fe5b959707",
+      "sha256Lf": "c6e939f0f170f12c662b73d68bfb4ce844b34b55039592158ad6a8fe5b959707"
+    },
+    "20270103020000_order_import_payload_retention": {
+      "sha256": "276477f62b90bfa8f7ca59dd9303978e890a35bfb700788dca6cf89ffe0c1490",
+      "sha256Lf": "276477f62b90bfa8f7ca59dd9303978e890a35bfb700788dca6cf89ffe0c1490"
+    },
+    "20270106010000_order_history_stock_dedupe": {
+      "sha256": "17db925bebdaf1ef0221ba9a4ab86ed07a4ccea60ed6e03cadbdd3564ed02ac6",
+      "sha256Lf": "17db925bebdaf1ef0221ba9a4ab86ed07a4ccea60ed6e03cadbdd3564ed02ac6"
+    },
+    "20270104010000_product_csv_import": {
+      "sha256": "de51ff8d65b997be0ccad2e322d0292f72984f7303450a1d0397266b0e11c69f",
+      "sha256Lf": "de51ff8d65b997be0ccad2e322d0292f72984f7303450a1d0397266b0e11c69f"
+    },
+    "20270104020000_product_import_row_ownership": {
+      "sha256": "e1f3e35559628fb90c5eb71b8572ad2535215615c3158321cfd1fccf3482cd6d",
+      "sha256Lf": "e1f3e35559628fb90c5eb71b8572ad2535215615c3158321cfd1fccf3482cd6d"
+    },
+    "20270105010000_order_data_foundation": {
+      "sha256": "41fe63fe5a92c0ee885a58bb66981ebedafbd2d7d3e66654643d3f770f6d0ace",
+      "sha256Lf": "41fe63fe5a92c0ee885a58bb66981ebedafbd2d7d3e66654643d3f770f6d0ace"
+    },
+    "20270107010000_order_soft_delete_restore": {
+      "sha256": "644ea9bbc583c3bc42eb115545308901fe1e50243bd419a3bdfa4c86cf6c35e9",
+      "sha256Lf": "644ea9bbc583c3bc42eb115545308901fe1e50243bd419a3bdfa4c86cf6c35e9"
+    },
+    "20270108010000_order_crud_permission_foundation": {
+      "sha256": "f3f59ac4b59d92d7f2f1905e1c4104265ef869a243dc6d8941b43b4675c6c60a",
+      "sha256Lf": "f3f59ac4b59d92d7f2f1905e1c4104265ef869a243dc6d8941b43b4675c6c60a"
+    },
+    "20270109010000_unified_order_platform_architecture": {
+      "sha256": "631c97c5f64bbde326a18796a16e059da67fa24ce90a68808a9b8a14d7f7eb1c",
+      "sha256Lf": "631c97c5f64bbde326a18796a16e059da67fa24ce90a68808a9b8a14d7f7eb1c"
+    },
+    "20270110010000_csv_bulk_order_management": {
+      "sha256": "bfe470f6b1e3ae423c63ef62172328596f2114bd4eb65cf5573a77107dc137f0",
+      "sha256Lf": "bfe470f6b1e3ae423c63ef62172328596f2114bd4eb65cf5573a77107dc137f0"
+    },
+    "20270111010000_order_offloading": {
+      "sha256": "a4c163c175430eed6c0b06e05b6428559c94960532ab32f7294f4b372d79fdec",
+      "sha256Lf": "a4c163c175430eed6c0b06e05b6428559c94960532ab32f7294f4b372d79fdec"
+    },
+    "20270112010000_order_audit_permission": {
+      "sha256": "0168e2604266fbc5101f68d5ddca5da1243dae984a4c4125455dada2443221a3",
+      "sha256Lf": "0168e2604266fbc5101f68d5ddca5da1243dae984a4c4125455dada2443221a3"
+    },
+    "20270113010000_product_csv_export_and_import_summary": {
+      "sha256": "a6c663679222f80c6d03f55beb60edcfb350a8bf22ac89f0a32d71ff020a9bfa",
+      "sha256Lf": "a6c663679222f80c6d03f55beb60edcfb350a8bf22ac89f0a32d71ff020a9bfa"
+    },
+    "20270114010000_newsletter_subscriber_csv": {
+      "sha256": "a1e5754f712bc20544c4f7dd3f05b610e0caa73c83c01a832bdf661c1d51ae57",
+      "sha256Lf": "a1e5754f712bc20544c4f7dd3f05b610e0caa73c83c01a832bdf661c1d51ae57"
+    },
+    "20270115010000_print_documents": {
+      "sha256": "5c40b87da36f0abc7d00f081f6b179df373a8dc7c81dd4355bcb8d8db683d6f4",
+      "sha256Lf": "5c40b87da36f0abc7d00f081f6b179df373a8dc7c81dd4355bcb8d8db683d6f4"
+    },
+    "20270116010000_invoice_permissions": {
+      "sha256": "cbaf24e1bdfb87f040e7151d17ea6d29d76197bc78cb22f43cbcdb05c1057578",
+      "sha256Lf": "cbaf24e1bdfb87f040e7151d17ea6d29d76197bc78cb22f43cbcdb05c1057578"
+    },
+    "20270117010000_order_pdf_export_permissions": {
+      "sha256": "b884448f883a93038d47e605695aa756a49c3b6af4bd963e28908711d233d873",
+      "sha256Lf": "b884448f883a93038d47e605695aa756a49c3b6af4bd963e28908711d233d873"
+    },
+    "20270118010000_invoice_send_deliveries": {
+      "sha256": "6680b6a0a3d52cb7af0660bfb2ff62a57116d00d17fe0a67252b12c0b0308f71",
+      "sha256Lf": "6680b6a0a3d52cb7af0660bfb2ff62a57116d00d17fe0a67252b12c0b0308f71"
+    },
+    "20270119010000_question_source_and_asker": {
+      "sha256": "86164a968517b8808f95e3f73ddb258db04a87ebd024bc12f98d8d5effd5aa00",
+      "sha256Lf": "86164a968517b8808f95e3f73ddb258db04a87ebd024bc12f98d8d5effd5aa00"
+    },
+    "20270120010000_order_customer_phone_key": {
+      "sha256": "80c8f40e66401d91016b6d7f18d12b94893038634c7a13fd30fbe0100a798da1",
+      "sha256Lf": "80c8f40e66401d91016b6d7f18d12b94893038634c7a13fd30fbe0100a798da1"
+    },
+    "20270121010000_order_fee_kind": {
+      "sha256": "018d35279e6fb3950f29762359213de39d85f693ba8f447d226d4ee4463439a2",
+      "sha256Lf": "018d35279e6fb3950f29762359213de39d85f693ba8f447d226d4ee4463439a2"
+    },
+    "20270122010000_user_structured_address": {
+      "sha256": "f9d5caf95fe65ea2591c8976290259eb1a2abc30681deb0fd4cce4f91d581db1",
+      "sha256Lf": "f9d5caf95fe65ea2591c8976290259eb1a2abc30681deb0fd4cce4f91d581db1"
+    },
+    "20270123010000_product_analytics": {
+      "sha256": "1db6d219947c0899c2b9134b48a7e3d29f1f07ce5c2edbb1079863e692c8d5b9",
+      "sha256Lf": "1db6d219947c0899c2b9134b48a7e3d29f1f07ce5c2edbb1079863e692c8d5b9"
+    },
+    "20270124010000_generated_coupon_phone_unique": {
+      "sha256": "2f615d727b65030aa5ddf873b08b652d4f162cb20402cc27d43af8f6728d40d5",
+      "sha256Lf": "2f615d727b65030aa5ddf873b08b652d4f162cb20402cc27d43af8f6728d40d5"
+    },
+    "20270125010000_user_profile_image": {
+      "sha256": "60cb76209ab20ce2d4d49497cc8415c72bb8c949248acc3915f28810341a4772",
+      "sha256Lf": "60cb76209ab20ce2d4d49497cc8415c72bb8c949248acc3915f28810341a4772"
+    },
+    "20270126010000_visitor_tracking": {
+      "sha256": "45539232598628d796db453c95652bb397f7dceee9498e955fbe0c96dc5d6025",
+      "sha256Lf": "45539232598628d796db453c95652bb397f7dceee9498e955fbe0c96dc5d6025"
+    },
+    "20270127010000_order_offer_snapshots": {
+      "sha256": "f5d100c201861d8f795db1bdab6afd609ab3843a2c81d7336a10d4b9dd3870bb",
+      "sha256Lf": "f5d100c201861d8f795db1bdab6afd609ab3843a2c81d7336a10d4b9dd3870bb"
+    },
+    "20270128010000_visitor_locale": {
+      "sha256": "66d8568f8b480c006ba847e12ef1b95ed0ac755137b2789c8b5ee24ff28e8877",
+      "sha256Lf": "66d8568f8b480c006ba847e12ef1b95ed0ac755137b2789c8b5ee24ff28e8877"
+    },
+    "20270128020000_visitor_session_end": {
+      "sha256": "7d036615a101f387f359dd4a4ff029b9720ac3742f5079dcd718e3d2256335ab",
+      "sha256Lf": "7d036615a101f387f359dd4a4ff029b9720ac3742f5079dcd718e3d2256335ab"
+    },
+    "20270128030000_order_analytics_attribution": {
+      "sha256": "966f871ad3512b9f18c0d43e6a261dec981241211232e8e5686b329a20aa6025",
+      "sha256Lf": "966f871ad3512b9f18c0d43e6a261dec981241211232e8e5686b329a20aa6025"
+    },
+    "20270129010000_preserve_order_cod_fee": {
+      "sha256": "2a82a5e4edf481e24b9d49ca4301e2a97fe2b8547508c4547dec53d2ea47a818",
+      "sha256Lf": "2a82a5e4edf481e24b9d49ca4301e2a97fe2b8547508c4547dec53d2ea47a818"
+    }
+  }
+}

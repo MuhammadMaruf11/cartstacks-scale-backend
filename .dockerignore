@@ -1,0 +1,43 @@
+# Dependencies / build output (rebuilt inside the image)
+node_modules
+dist
+coverage
+
+# Secrets & local config — never in the build context
+.env
+.env.*
+!.env.example
+/secrets
+**/secrets
+*.secret
+*.secret.*
+
+# VCS / editor / OS / logs
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+*.log
+npm-debug.log*
+
+# Not needed to build or run the image
+test
+docs
+*.md
+Dockerfile
+.dockerignore
+docker-compose*.yml
+
+# Local Backups
+/backups
+*.dump*
+*.backup
+*.backup.*
+*.sql.gz
+*.tar
+*.tar.gz
+
+# Phase 09DA: real restore-test settings and the disposable-server init script are not part of the image
+restore-test.env
+docker/restore-test

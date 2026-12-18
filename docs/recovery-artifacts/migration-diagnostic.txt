@@ -1,0 +1,57 @@
+  section   |                                                item                                                | value 
+------------+----------------------------------------------------------------------------------------------------+-------
+ Q1_summary | rows_total                                                                                         | 80
+ Q1_summary | applied_ok                                                                                         | 80
+ Q1_summary | failed_or_unfinished                                                                               | 0
+ Q1_summary | rolled_back                                                                                        | 0
+ Q1_summary | marked_applied_without_running_sql (applied_steps_count=0; typical of "migrate resolve --applied") | 43
+ Q1_summary | expected_in_repository                                                                             | 79
+(6 rows)
+
+ section | item | value 
+---------+------+-------
+(0 rows)
+
+ section | item | value 
+---------+------+-------
+(0 rows)
+
+       section        |        item        |  value  
+----------------------+--------------------+---------
+ Q4_in_db_not_in_repo | 20261103002341_new | applied
+(1 row)
+
+ section | item | value 
+---------+------+-------
+(0 rows)
+
+ section | item | value 
+---------+------+-------
+(0 rows)
+
+       section        |                       item                        |      value      
+----------------------+---------------------------------------------------+-----------------
+ Q7_checksum_mismatch | 20261224010000_newsletter_consent_and_suppression | UNKNOWN_CONTENT
+(1 row)
+
+   section   |                   item                   |        value         
+-------------+------------------------------------------+----------------------
+ Q8_disputed | 20261027180000_add_delivery_weight_bands | APPLIED CURRENT_FILE
+(1 row)
+
+  section   |        item        |                 value                  
+------------+--------------------+----------------------------------------
+ Q9_verdict | disputed_migration | APPLIED_WITH_CURRENT_FILE (consistent)
+ Q9_verdict | legacy_name_row    | absent
+ Q9_verdict | history_health     | no failed or duplicate rows
+(3 rows)
+
+  section   |               item                |     value      
+------------+-----------------------------------+----------------
+ Q10_schema | delivery_charges.bandExtraCharge  | numeric (12,2)
+ Q10_schema | delivery_charges.bandFirstCharge  | numeric (12,2)
+ Q10_schema | delivery_charges.bandSecondCharge | numeric (12,2)
+ Q10_schema | delivery_charges.useWeightBands   | boolean 
+ Q10_schema | orders.platformFee                | numeric (12,2)
+(5 rows)
+

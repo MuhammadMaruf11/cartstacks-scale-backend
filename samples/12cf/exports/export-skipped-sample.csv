@@ -1,0 +1,3 @@
+Order number,Invoice number,Code,Reason,ID
+BK-1009,,ORDER_DELETED,The order is deleted; restore it first,o9
+BK-1010,,NOT_INVOICEABLE,Pending orders cannot be invoiced yet,o10

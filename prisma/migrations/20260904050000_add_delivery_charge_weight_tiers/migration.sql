@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE "delivery_charges"
+ADD COLUMN     "baseWeight" DOUBLE PRECISION NOT NULL DEFAULT 1,
+ADD COLUMN     "additionalWeightUnit" DOUBLE PRECISION NOT NULL DEFAULT 1,
+ADD COLUMN     "additionalCharge" DECIMAL(12,2) NOT NULL DEFAULT 0;

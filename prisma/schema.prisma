@@ -1,0 +1,3326 @@
+// ============================================================================
+// Prisma Schema - E-commerce Platform
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  // shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  STAFF
+  CUSTOMER
+}
+
+// DYNAMIC ATTRIBUTE ENGINE (Prompt 3) — how an attribute is entered/rendered.
+// New input types are added here (and in src/modules/attributes/
+// attribute-engine.util.ts) — never as new columns on a product table.
+enum AttributeInputType {
+  SHORT_TEXT
+  LONG_TEXT
+  NUMBER
+  DECIMAL
+  SELECT
+  MULTI_SELECT
+  RADIO
+  CHECKBOX
+  DATE
+  COLOR
+  SWATCH
+  RANGE
+  MEASUREMENT
+  FILE
+}
+
+// VARIATION attributes generate/select product variations (Size, Color,
+// Storage ...); SPECIFICATION attributes are plain product information
+// (Material, Warranty note ...) and never create a variation.
+enum AttributeUsage {
+  VARIATION
+  SPECIFICATION
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  READY_TO_SHIP
+  SHIPPED
+  COMPLETED
+  CANCELLED
+  RETURNED
+  REFUNDED
+  // Delivery was attempted but the customer could not receive the product;
+  // the product goes back to the seller, so this restores stock the same
+  // way CANCELLED/RETURNED do (see RESTOCK_ON in orders.service.ts).
+  // Deliberately its own OrderStatus value, not a PaymentStatus — whether
+  // the customer received the product and whether/how they paid are
+  // independent questions (see PaymentStatus below, which is unchanged).
+  FAILED_DELIVERY
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  PARTIALLY_PAID
+  REFUNDED
+  FAILED
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+  RETURN
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FLAT
+  NONE
+}
+
+// ============================================================================
+// Auth / Users
+// ============================================================================
+
+model User {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  phone        String?
+  // Saved shipping address for customers — used to prefill checkout.
+  // Optional and irrelevant for admin/staff accounts.
+  address      String?
+  // MINI PHASE 00E1: customer profile image URL (nullable, additive; NULL for every existing user).
+  image        String?
+  // MINI PHASE 12: saved Bangladesh Division / District / Thana (stable ids from the bundled dataset, see
+  // src/common/bd-address). Additive and nullable: every existing profile keeps NULL and its free-text `address`
+  // exactly as before; nothing is back-filled and the ids are validated server-side before they are written.
+  addressDivisionId String? @db.VarChar(120)
+  addressDistrictId String? @db.VarChar(120)
+  addressThanaId    String? @db.VarChar(120)
+  passwordHash String
+  // LEGACY ENUM ROLE (bikubuy RBAC FOUNDATION PHASE) — kept exactly as-is,
+  // deliberately not renamed or removed. ~37 existing controllers still use
+  // `@Roles(Role.X)` against this column for coarse "which account tier can
+  // reach this route at all" gating (admin/staff vs. customer), and rewiring
+  // every one of those onto the new granular permission system is out of
+  // scope for this foundation phase (see RBAC_ARCHITECTURE.md). It also
+  // still carries the CUSTOMER value, which the new RbacRole system
+  // deliberately does not model at all (see that note in schema below) — a
+  // customer isn't assigned an admin-style role. New, more granular
+  // authorization decisions for admin/staff accounts should go through
+  // RbacUserRole → RbacRole → RbacPermission instead (see below); this
+  // column keeps working unchanged for everything already built on it.
+  role         Role      @default(STAFF)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt @default(now())
+
+  refreshTokens  RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  orders         Order[]        @relation("OrderCreatedBy")
+  orderImportBatches OrderImportBatch[] @relation("OrderImportBatchCreatedBy")
+  productImportBatches ProductImportBatch[] @relation("ProductImportBatchCreatedBy")
+  orderEvents          OrderEvent[]         @relation("OrderEventActor")
+  customerOrders Order[]        @relation("CustomerOrders")
+  // REVIEWS & WISHLIST (Prompt 5–6)
+  reviews        Review[]
+  questionsAsked Question[]     @relation("QuestionAsker")
+  wishlistItems  WishlistItem[]
+  stockLedgers   StockLedger[]
+  purchases      Purchase[]
+
+  // --- bikubuy RBAC FOUNDATION PHASE additions (all additive, nothing above
+  // this line was changed) ---
+  rbacUserRoles          RbacUserRole[]
+  notificationRecipients NotificationRecipient[]
+  auditLogs              AuditLog[]
+  cart                   Cart?                   @relation("CartCustomer")
+  abandonedCartRecoveries AbandonedCartRecovery[] @relation("RecoveryCustomer")
+  // INCOMPLETE CHECKOUT RECOVERY (Phase 10B): attempts of this signed-in customer (guests are referenced by contact only)
+  incompleteCheckouts     IncompleteCheckout[]    @relation("IncompleteCheckoutCustomer")
+
+  // ACCOUNTING (Phase 3)
+  recordedPayments Payment[] @relation("PaymentRecordedBy")
+  expensesCreated  Expense[] @relation("ExpenseCreatedBy")
+  expensesVoided   Expense[] @relation("ExpenseVoidedBy")
+
+  // Google login (additive): at most one linked Google account per user.
+  googleIdentity GoogleIdentity?
+
+  @@index([email])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// Same shape/pattern as RefreshToken: only a hash of the raw token is ever
+// stored, never the token itself, so a database read alone can't be used
+// to reset someone's password.
+model PasswordResetToken {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+// ============================================================================
+// RBAC (bikubuy RBAC FOUNDATION PHASE) — database-driven roles/permissions for
+// admin/staff accounts. Deliberately separate names from the legacy `Role`
+// enum above (Prisma doesn't allow a model and an enum to share a name, and
+// renaming that enum would touch ~37 existing controllers' @Roles(Role.X)
+// decorators for no behavioral gain in this phase — see the note on
+// User.role above). See RBAC_ARCHITECTURE.md for the full design rationale.
+// ============================================================================
+
+// A named, describable set of permissions. Not an enum — the whole point is
+// that new roles (e.g. "Order Manager", "Marketing Manager") are created as
+// plain rows, never as a code change.
+model RbacRole {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  // SUPER-ADMIN SAFETY (see section 20 of the foundation-phase spec) — a
+  // system role can't be deleted, deactivated, or have its permissions
+  // edited via the normal role-management endpoints, and its last remaining
+  // user can't be unassigned from it. Seeded exactly once for "Super Admin".
+  // This is a data flag, not a second enum: nothing about *which* roles are
+  // system roles is hardcoded outside this column.
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
+
+  rolePermissions RbacRolePermission[]
+  userRoles       RbacUserRole[]
+
+  @@map("rbac_roles")
+}
+
+// A single grantable capability. `key` is the stable machine identifier
+// (e.g. "orders.force_process") that guards/decorators check against;
+// module/resource/action are the same thing split into filterable/groupable
+// parts for the admin permission-picker UI (see section 10).
+model RbacPermission {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  module      String
+  resource    String
+  action      String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
+
+  rolePermissions RbacRolePermission[]
+
+  @@index([module])
+  @@map("rbac_permissions")
+}
+
+model RbacRolePermission {
+  id           String   @id @default(uuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role       RbacRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission RbacPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+  @@map("rbac_role_permissions")
+}
+
+// User ↔ Role as a join table (not a direct `user.roleId` column) so
+// multiple simultaneous roles per user are already supported by the schema
+// even though the current admin UI only ever assigns one at a time (see
+// RolesService.setUserRole in the RBAC module) — the permission-resolution
+// side (PermissionsService.getUserPermissionKeys) already unions
+// permissions across every role a user holds, so allowing a second role
+// later is a UI change only, not a data-model migration.
+model RbacUserRole {
+  id        String   @id @default(uuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role RbacRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([roleId])
+  @@map("rbac_user_roles")
+}
+
+// FOUNDATION-PHASE AUDIT LOG (section 23) — deliberately minimal: enough to
+// record who did what to which RBAC entity and when, not a full
+// before/after diff engine or analytics UI (that's explicitly future work).
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  module     String
+  entityId   String?
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now())
+
+  @@index([module])
+  @@index([actorId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// Categories
+// ============================================================================
+
+model Category {
+  id          String  @id @default(uuid())
+  name        String
+  slug        String
+  description String?
+  image       String?
+  isActive    Boolean @default(true)
+  canonicalUrl String?
+  sortOrder   Int     @default(0)
+
+  // "parentCategoryId": null = root category; otherwise the parent node.
+  // Unlimited depth — nothing in the code assumes a maximum level.
+  parentId String?
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children Category[] @relation("CategoryTree")
+
+  // Products assigned to THIS node (direct). Products of its descendants are
+  // found by walking the tree (see StoreRelationsService.withDescendants).
+  categoryProducts Product[] @relation("ProductCategory")
+
+  categoryBanners CategoryBanner[]
+  stores          StoreCategory[]
+
+  seoTitle       String?
+  seoDescription String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@unique([parentId, slug])
+  @@index([parentId])
+  @@index([slug])
+  @@map("categories")
+
+  questions Question[]
+}
+
+
+
+// ============================================================================
+// Attribute Groups / Attributes / Options (DYNAMIC ATTRIBUTE ENGINE)
+//
+// This is the single, unified attribute system. It replaces the former
+// hardcoded Color / Size / Unit models (and the old free-text
+// `Attribute.values` list), which only ever supported those three
+// dimensions. New attributes (Storage, RAM, Material, Flavor ...) are rows
+// in these tables — no new column and no code change.
+// ============================================================================
+
+model AttributeCategory {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
+
+  attributes Attribute[]
+
+  @@index([name])
+  @@map("attribute_categories")
+}
+
+model Attribute {
+  id   String @id @default(uuid())
+  // Label shown to admins/customers.
+  name String
+  // Stable machine key (slug of the name unless set explicitly). Globally
+  // unique so two definitions can never silently collide.
+  code String @unique
+
+  inputType AttributeInputType
+  usage     AttributeUsage     @default(SPECIFICATION)
+
+  isRequired   Boolean @default(false)
+  placeholder  String?
+  helpText     String?
+  // Default value in the same shape the product form stores (string /
+  // number / boolean / string[]); option-based types store option VALUE keys.
+  defaultValue Json?
+  // Type-specific settings validated by attribute-engine.util.ts:
+  // min/max/step/unit/units/maxLength/minLength/pattern/optionDisplay/
+  // accept/allowedExtensions ... Only keys relevant to `inputType` are kept.
+  config       Json    @default("{}")
+
+  isActive  Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  attributeCategoryId String?
+  attributeCategory   AttributeCategory? @relation(fields: [attributeCategoryId], references: [id], onDelete: SetNull)
+
+  options          AttributeOption[]
+  productLinks     ProductAttribute[]
+  productValues    ProductAttributeValue[]
+  variationValues  ProductVariationAttributeValue[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@index([attributeCategoryId])
+  @@index([name])
+  @@index([usage])
+  @@index([isActive])
+  @@map("attributes")
+}
+
+model AttributeOption {
+  id          String  @id @default(uuid())
+  attributeId String
+  // Display label, and a normalized key that is unique per attribute so the
+  // same option can never be created twice ("XL" / "xl " collapse to "xl").
+  label       String
+  value       String
+  // COLOR options carry a hex; SWATCH options carry an image URL.
+  colorHex    String?
+  imageUrl    String?
+  sortOrder   Int     @default(0)
+  // Deactivating an option hides it from new selection but never corrupts
+  // products that already use it.
+  isActive    Boolean @default(true)
+
+  attribute Attribute @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+
+  productValues   ProductAttributeValue[]
+  variationValues ProductVariationAttributeValue[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@unique([attributeId, value])
+  @@index([attributeId])
+  @@map("attribute_options")
+}
+
+// Which attributes a product uses (both kinds). Removing a row only detaches
+// the attribute from this product — the global definition is untouched.
+model ProductAttribute {
+  id          String   @id @default(uuid())
+  productId   String
+  attributeId String
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  attribute Attribute @relation(fields: [attributeId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, attributeId])
+  @@index([attributeId])
+  @@map("product_attributes")
+}
+
+// Values for SPECIFICATION attributes. Option-based types store one row per
+// selected option (optionId set); every other type stores one row with the
+// typed value in `value` (Json). `valueKey` makes "one row per option / one
+// scalar row" a database-level guarantee.
+model ProductAttributeValue {
+  id          String  @id @default(uuid())
+  productId   String
+  attributeId String
+  optionId    String?
+  value       Json?
+  valueKey    String
+
+  product   Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  attribute Attribute        @relation(fields: [attributeId], references: [id], onDelete: Restrict)
+  option    AttributeOption? @relation(fields: [optionId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, attributeId, valueKey])
+  @@index([attributeId])
+  @@index([optionId])
+  @@map("product_attribute_values")
+}
+
+// The value a single variation holds for one VARIATION attribute (exactly one
+// per attribute per variation). Option-based attributes reference an option;
+// free-value attributes (text/number/decimal/measurement) keep `customValue`.
+// `valueKey` is the normalized identity used to build the variation's
+// combinationKey.
+model ProductVariationAttributeValue {
+  id          String  @id @default(uuid())
+  variationId String
+  attributeId String
+  optionId    String?
+  customValue String?
+  valueKey    String
+
+  variation ProductVariation @relation(fields: [variationId], references: [id], onDelete: Cascade)
+  attribute Attribute        @relation(fields: [attributeId], references: [id], onDelete: Restrict)
+  option    AttributeOption? @relation(fields: [optionId], references: [id], onDelete: Restrict)
+
+  @@unique([variationId, attributeId])
+  @@index([variationId])
+  @@index([attributeId])
+  @@index([optionId])
+  @@map("product_variation_attribute_values")
+}
+
+// ============================================================================
+// Size Charts
+// ============================================================================
+
+model SizeChart {
+  id        String   @id @default(uuid())
+  title     String
+  image     String?
+  metadata  Json?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  products Product[]
+
+  @@index([title])
+  @@map("size_charts")
+}
+
+// ============================================================================
+// Products
+// ============================================================================
+
+model Product {
+  id   String  @id @default(uuid())
+  name String
+  slug String  @unique
+  sku  String? @unique
+
+  // UNLIMITED CATEGORY TREE (Prompt 3.3): a product points at exactly ONE
+  // category node — at ANY depth of the self-referencing Category tree. Its
+  // ancestors / descendants are resolved recursively through Category.parentId
+  // (there are no fixed category/sub-category/child-category columns).
+  categoryId      String?
+  sizeChartId     String?
+
+  // PRODUCT & CATALOG PHASE — Brand is a straightforward one-to-many (a
+  // product has exactly one brand, matching how brand is modeled in every
+  // other ecommerce catalog); Store is NOT (see the ProductStore join
+  // table below and its own comment for why a product can belong to more
+  // than one shop/branch).
+  brandId String?
+
+  shortDescription String?
+  longDescription  String?
+
+  hasWarranty    Boolean @default(false)
+  warrantyMonths Int?
+
+  isActive      Boolean @default(true)
+  // DRAFT / PUBLISHED (PRODUCT & CATALOG PHASE, section C1) — a second,
+  // deliberately separate concept from isActive: isActive is "should this
+  // otherwise-complete product currently be sold" (an admin can flip it on
+  // and off repeatedly), while isPublished is "has this product ever been
+  // finished/reviewed and released out of Draft" (a one-way step in the
+  // normal flow, though nothing stops an admin from reverting it). Public
+  // visibility requires BOTH isActive AND isPublished — see
+  // ProductsService.findAll()'s publicOnly branch and findOnePublic().
+  // Defaults to true so every pre-existing product (created before this
+  // column existed) keeps exactly its current public visibility the
+  // moment this migration runs — nothing that was already live goes dark.
+  // New products created going forward still default to published unless
+  // the admin explicitly saves as Draft (see CreateProductDto/
+  // ProductsService.create) — the same "live unless you say otherwise"
+  // behavior admins already have via isActive today, just also covering
+  // the new Draft/Published axis.
+  isPublished   Boolean @default(true)
+  isNew         Boolean @default(false)
+  isFeatured    Boolean @default(false)
+  isBestSelling Boolean @default(false)
+
+  thumbnail String?
+  gallery   String[] @default([])
+  videoUrl  String?
+
+  metaTitle       String?
+  metaDescription String?
+  metaTags        String[] @default([])
+  metaImage       String?
+  // Admin canonical override (absolute http(s) URL on the storefront). null = the page's own URL.
+  canonicalUrl    String?
+
+  category      Category?  @relation("ProductCategory", fields: [categoryId], references: [id], onDelete: SetNull)
+  sizeChart     SizeChart? @relation(fields: [sizeChartId], references: [id], onDelete: SetNull)
+  brand         Brand?     @relation(fields: [brandId], references: [id], onDelete: SetNull)
+
+  variations      ProductVariation[]
+  stores          ProductStore[]
+  attributes      ProductAttribute[]
+  attributeValues ProductAttributeValue[]
+
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+  // REVIEWS & WISHLIST (Prompt 5–6)
+  reviews       Review[]
+  wishlistItems WishlistItem[]
+
+  flashSales FlashSale[] @relation("FlashSaleProducts")
+  flashSalePositions FlashSaleProductPosition[]
+  questions Question[]
+  campaigns  CampaignProduct[]
+  // MINI PHASE 14A: first-party product analytics events (views / clicks / add-to-cart)
+  analyticsEvents ProductAnalyticsEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  // PHASE 11B: id of the product-CSV-import row that CREATED this product (NULL for every other product). It is the only
+  // proof the importer accepts that an existing SKU belongs to its own earlier, half-acknowledged attempt.
+  importRowId String?
+
+  @@index([categoryId])
+  @@index([sizeChartId])
+  @@index([brandId])
+  @@index([isActive])
+  @@index([isPublished])
+  @@index([isNew])
+  @@index([isFeatured])
+  @@index([isBestSelling])
+  @@index([importRowId])
+  @@index([createdAt])
+  @@map("products")
+}
+
+// ============================================================================
+// Brand
+// ============================================================================
+
+model Brand {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  logo        String?
+  isActive    Boolean  @default(true)
+
+  // BRAND & SHOP ECOSYSTEM (Prompt 4.0) — public-page SEO. Same naming as
+  // Store. The storefront builds the title / description / Open Graph /
+  // Twitter card from these (falling back to name / description / logo);
+  // `canonicalUrl` is an optional ABSOLUTE override — when empty the canonical
+  // is derived from the current slug.
+  seoTitle       String?
+  seoDescription String?
+  seoKeywords    String[] @default([])
+  seoImage       String?
+  canonicalUrl   String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt @default(now())
+
+  products Product[]
+  stores   StoreBrand[]
+
+  @@index([isActive])
+  @@map("brands")
+}
+
+// ============================================================================
+// Store (== Shop / Branch / Business Outlet — see the explicit domain
+// clarification this was built from: this is NOT a warehouse, storeroom,
+// or inventory storage location. Inventory.quantity remains the single,
+// separate, authoritative stock figure per product variation regardless of
+// which shop(s) a product is associated with — this model does not carry
+// any quantity/stock of its own.)
+// ============================================================================
+
+model Store {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  logo        String?
+  // SHOP ECOSYSTEM (Prompt 3.2): a Shop is a storefront identity of its own —
+  // public page with cover/banner, SEO and contact details. `isActive` is the
+  // public visibility switch (only active Shops are shown on the storefront).
+  coverImage     String?
+  bannerImage    String?
+  address        String?
+  phone          String?
+  email          String?
+  seoTitle       String?
+  seoDescription String?
+  // BRAND & SHOP ECOSYSTEM (Prompt 4.0) — keywords, a dedicated social/SEO
+  // image and an optional absolute canonical override (see Brand).
+  seoKeywords    String[] @default([])
+  seoImage       String?
+  canonicalUrl   String?
+  sortOrder      Int      @default(0)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt @default(now())
+
+  products   ProductStore[]
+  orders     Order[]
+  numberSequence OrderNumberSequence?
+  // Categories / Brands this Shop carries. A Category or Brand can belong to
+  // many Shops (no duplicate records). A product assigned to this Shop must
+  // use a category (or descendant of one) and a brand linked here — enforced
+  // in the backend (StoreRelationsService), not only in the UI.
+  categories StoreCategory[]
+  brands     StoreBrand[]
+
+  @@index([isActive])
+  @@index([sortOrder])
+  @@map("stores")
+}
+
+// A product may be sold through more than one shop/branch (and a shop
+// carries many products) — modeled as an explicit join table, the same
+// pattern already used elsewhere in this schema (RbacUserRole,
+// RbacRolePermission) rather than Prisma's implicit many-to-many, so this
+// relation can be extended later (e.g. a per-store price/availability
+// override) without a schema rewrite.
+// Shop <-> Category. Linking a category also makes ALL its descendants
+// available in the Shop (hierarchy is preserved, not flattened): link
+// "Motorcycle Gear" once and its sub/child categories are valid for the Shop.
+model StoreCategory {
+  id         String   @id @default(uuid())
+  storeId    String
+  categoryId String
+  createdAt  DateTime @default(now())
+
+  store    Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, categoryId])
+  @@index([categoryId])
+  @@map("store_categories")
+}
+
+// Shop <-> Brand (a Brand may belong to several Shops).
+model StoreBrand {
+  id        String   @id @default(uuid())
+  storeId   String
+  brandId   String
+  createdAt DateTime @default(now())
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  brand Brand @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, brandId])
+  @@index([brandId])
+  @@map("store_brands")
+}
+
+model ProductStore {
+  id        String   @id @default(uuid())
+  productId String
+  storeId   String
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, storeId])
+  @@index([storeId])
+  @@map("product_stores")
+}
+
+// ============================================================================
+// Product Variations
+// ============================================================================
+
+model ProductVariation {
+  id            String       @id @default(uuid())
+  sku           String?      @unique
+  price         Decimal      @db.Decimal(12, 2)
+  discountType  DiscountType @default(NONE)
+  discountValue Decimal      @default(0.00) @db.Decimal(12, 2)
+  salePrice     Decimal?     @db.Decimal(12, 2)
+  purchasePrice Decimal?     @db.Decimal(12, 2)
+
+  // DEPRECATED — not authoritative. Inventory.quantity is the single
+  // source of truth for current stock (orders, purchases, cancellations/
+  // returns and manual adjustments all read/write it — see OrdersService /
+  // InventoryService). This column is kept for backward compatibility
+  // rather than dropped (a prior attempt to drop it broke the product
+  // update path — see migrations 20260908025220 / 20260909122704), but the
+  // application no longer writes a real value into it and always resolves
+  // "stock" from inventory.quantity when returning a variation to a client
+  // (see ProductsService.withEffectiveStock). Do not read this column as
+  // current stock in new code.
+  stock Int @default(0)
+
+  image     String?
+  weight    Float?
+  productId String
+
+  // DYNAMIC ATTRIBUTE ENGINE — canonical identity of this variation's
+  // attribute combination: "<attributeId>:<valueKey>" pairs, sorted by
+  // attributeId and joined with "|". NULL for a variation with no variation
+  // attributes (a simple product). @@unique([productId, combinationKey])
+  // makes a duplicate combination impossible at the database level.
+  combinationKey String?
+
+  product         Product                          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  attributeValues ProductVariationAttributeValue[]
+  inventory       Inventory?
+  cartItems       CartItem[]
+  orderItems      OrderItem[]
+  purchaseItems   PurchaseItem[]
+  analyticsEvents ProductAnalyticsEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@unique([productId, combinationKey])
+  @@index([productId])
+  @@map("product_variations")
+}
+
+
+
+// ============================================================================
+// Inventory
+// ============================================================================
+
+model Inventory {
+  id                 String @id @default(uuid())
+  productVariationId String @unique
+
+  productVariation ProductVariation @relation(fields: [productVariationId], references: [id], onDelete: Cascade)
+
+  quantity          Int      @default(0)
+  lowStockThreshold Int      @default(5)
+  updatedAt         DateTime @updatedAt @default(now())
+
+  ledgers StockLedger[]
+
+  @@index([quantity])
+  @@map("inventory")
+}
+
+model StockLedger {
+  id          String    @id @default(uuid())
+  inventoryId String
+  inventory   Inventory @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+
+  type     StockMovementType
+  quantity Int
+  reason   String?
+
+  refOrderId String?
+
+  // PHASE 11CB - replay guard for order-driven stock movements (see orders/order-stock-delta.util.ts). A movement that
+  // belongs to one logical operation (e.g. one order item edit) carries a key derived from that operation and the
+  // inventory row, so the SAME operation can never write (or apply) the same movement twice. NULL for every other
+  // ledger row (manual adjustments, purchases, legacy rows); PostgreSQL allows many NULLs in a unique index.
+  dedupeKey String? @unique @db.VarChar(80)
+
+  createdById String?
+  createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@index([inventoryId])
+  @@index([createdAt])
+  @@index([refOrderId])
+  @@map("stock_ledgers")
+}
+
+// A Purchase records the store buying stock from a supplier — separate from
+// Order/OrderItem (which record the store selling to a customer). Kept
+// intentionally simple: no supplier/vendor management module, just a free-
+// text name, matching the "do not build full accounting" V1 scope.
+model Purchase {
+  id             String   @id @default(uuid())
+  purchaseNumber String   @unique
+  supplierName   String?
+  note           String?
+  totalAmount    Decimal  @db.Decimal(12, 2)
+
+  createdById String?
+  createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  items PurchaseItem[]
+
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id         String   @id @default(uuid())
+  purchaseId String
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+
+  productVariationId String
+  productVariation   ProductVariation @relation(fields: [productVariationId], references: [id], onDelete: Restrict)
+
+  quantity      Int
+  purchasePrice Decimal @db.Decimal(12, 2)
+  lineTotal     Decimal @db.Decimal(12, 2)
+
+  @@index([purchaseId])
+  @@index([productVariationId])
+  @@map("purchase_items")
+}
+
+// ============================================================================
+// Cart
+// ============================================================================
+
+model Cart {
+  id        String     @id @default(uuid())
+  sessionId String     @unique
+  // ABANDONED-CART RECOVERY: set only for a cart synced by a signed-in customer (POST /cart-recovery/sync). The
+  // storefront's own cart lives in the browser; this server copy exists so an inactive cart of a KNOWN customer can be
+  // recovered. One synced cart per customer. Guest carts never get a customerId (and are never contacted).
+  customerId String?    @unique
+  customer   User?      @relation("CartCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  abandonedRecoveries AbandonedCartRecovery[]
+  items     CartItem[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt @default(now())
+
+  @@map("carts")
+}
+
+model CartItem {
+  id String @id @default(uuid())
+
+  cartId String
+  cart   Cart   @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  productVariationId String?
+  productVariation   ProductVariation? @relation(fields: [productVariationId], references: [id], onDelete: SetNull)
+
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+
+  @@unique([cartId, productVariationId])
+  @@index([cartId])
+  @@index([productId])
+  @@map("cart_items")
+}
+
+// ============================================================================
+// Abandoned-cart recovery
+// ============================================================================
+
+enum AbandonedCartStatus {
+  // inactive past the threshold; recovery e-mails may still go out
+  ABANDONED
+  // an order linked through a redeemed recovery link exists (set only by the system, never by hand)
+  RECOVERED
+  // an admin switched recovery off for this cart
+  DISABLED
+  // no longer a recovery candidate (cart changed / emptied / order placed / no valid items ...); see closedReason
+  CLOSED
+}
+
+enum RecoveryEmailStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+// One row per "abandonment episode" of a cart. (cartId, cartActivityAt) is UNIQUE, so a scheduler that runs twice, or
+// on two instances, can never mark the same inactivity episode as abandoned twice.
+model AbandonedCartRecovery {
+  id         String @id @default(uuid())
+  cartId     String
+  cart       Cart   @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  customerId String?
+  customer   User?  @relation("RecoveryCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+
+  status           AbandonedCartStatus @default(ABANDONED)
+  abandonedAt      DateTime            @default(now())
+  // Cart.updatedAt at the moment it was marked. If the cart changes again the episode is closed.
+  cartActivityAt   DateTime
+  itemCount        Int
+  // estimate at marking time (sale price when set, otherwise list price); never a promise to the customer
+  cartValue        Decimal             @db.Decimal(12, 2)
+  // [{ productId, productVariationId, quantity, name }] as they were when marked (stable source for recovery)
+  itemsSnapshot    Json
+
+  emailsSent  Int       @default(0)
+  lastEmailAt DateTime?
+  // next automatic e-mail is due at/after this time; null = none scheduled
+  nextEmailAt DateTime?
+  // first time any recovery link of this record was opened
+  openedAt    DateTime?
+
+  disabledAt   DateTime?
+  disabledById String?
+  closedAt     DateTime?
+  closedReason String?
+
+  recoveredAt      DateTime?
+  recoveredOrderId String?    @unique
+  recoveredOrder   Order?     @relation(fields: [recoveredOrderId], references: [id], onDelete: SetNull)
+  // order total at attribution time (a real order, never an estimate)
+  recoveredValue   Decimal?   @db.Decimal(12, 2)
+
+  emails AbandonedCartEmail[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@unique([cartId, cartActivityAt])
+  @@index([status, nextEmailAt])
+  @@index([abandonedAt])
+  @@index([customerId])
+  @@map("abandoned_cart_recoveries")
+}
+
+// Outbox row for one recovery e-mail. (recoveryId, sequence) is UNIQUE: the slot is reserved by the INSERT, so two
+// workers can never both create "e-mail #2" for the same cart. Only the SHA-256 of the link token is stored.
+model AbandonedCartEmail {
+  id         String                @id @default(uuid())
+  recoveryId String
+  recovery   AbandonedCartRecovery @relation(fields: [recoveryId], references: [id], onDelete: Cascade)
+  sequence   Int
+  // 'auto' | 'manual'
+  trigger    String                @default("auto")
+
+  status        RecoveryEmailStatus @default(PENDING)
+  attempts      Int                 @default(0)
+  nextAttemptAt DateTime            @default(now())
+  claimToken    String?
+  claimedAt     DateTime?
+  // LEASE: the owner of a SENDING row renews this while it works; a row whose lease ran out is a dead sender.
+  leaseExpiresAt DateTime?
+  // set (conditionally, under the lease) immediately BEFORE the provider is called. A row with this set may already
+  // have been accepted by the provider, so it is never put back in the queue automatically.
+  sendStartedAt DateTime?
+  // true when we cannot tell whether the provider accepted the message (timeout, crash mid-send, ...). Such a row is
+  // never retried automatically and has no retry action for admins.
+  outcomeUnknown Boolean @default(false)
+  sentAt        DateTime?
+  // short, secret-free reason (never an address or a token)
+  lastError     String?
+  providerMessageId String?
+
+  tokenHash      String?   @unique
+  tokenExpiresAt DateTime?
+  openedAt       DateTime?
+  redeemedAt     DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@unique([recoveryId, sequence])
+  @@index([status, nextAttemptAt])
+  @@map("abandoned_cart_emails")
+}
+
+// ============================================================================
+// Incomplete checkout recovery (Phase 10B)
+// ============================================================================
+// Separate from Phase 10A: an ABANDONED CART is a cart that sat idle; an INCOMPLETE CHECKOUT is an attempt the customer
+// meaningfully STARTED at checkout (signed in, or a guest who typed an e-mail / phone) and did not finish. Nothing here
+// stores card or payment data, passwords, OTPs or a postal address.
+
+enum IncompleteCheckoutStatus {
+  // in progress or waiting to be recovered (whether it is "eligible" is derived from lastActivityAt and the settings)
+  ACTIVE
+  // an order was placed for it: TERMINAL, never reopened
+  COMPLETED
+  // older than the configured attempt lifetime: TERMINAL
+  EXPIRED
+  // superseded by a newer attempt / no purchasable items left / contact withdrawn ...: TERMINAL (see closedReason)
+  CLOSED
+  // an admin switched recovery off for this attempt: TERMINAL
+  DISABLED
+}
+
+// Order of declaration = progress order; a stage never moves backwards.
+enum IncompleteCheckoutStage {
+  STARTED
+  CONTACT
+  SHIPPING
+  PAYMENT
+  PLACING
+}
+
+model IncompleteCheckout {
+  id         String @id @default(uuid())
+  // The storefront's per-attempt checkout key (the same value it later sends as the order's idempotencyKey), so an order
+  // placed with it closes this attempt EXACTLY. High entropy and never shown to anyone but the browser that made it.
+  attemptKey String @unique
+  customerId String?
+  customer   User?  @relation("IncompleteCheckoutCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  // GUEST attempts only, and only what the guest typed into checkout (normalised e-mail / international phone digits).
+  contactEmail String?
+  contactPhone String?
+
+  status IncompleteCheckoutStatus @default(ACTIVE)
+  stage  IncompleteCheckoutStage  @default(STARTED)
+  startedAt      DateTime @default(now())
+  lastActivityAt DateTime @default(now())
+
+  itemCount     Int
+  // estimate from CURRENT catalogue prices when tracked (never a client-sent amount, never a promise)
+  cartValue     Decimal @db.Decimal(12, 2)
+  // [{ productId, productVariationId, quantity, name }] - safe references only
+  itemsSnapshot Json
+  // references used to RE-PRICE on restore; the amounts themselves are always recomputed by the server
+  deliveryZoneId String?
+  couponCode     String?
+
+  // first time the scheduler found this attempt past the inactivity threshold (analytics: "recovery eligible")
+  eligibleAt  DateTime?
+  emailsSent  Int       @default(0)
+  lastEmailAt DateTime?
+  nextEmailAt DateTime?
+  // first time any recovery link was opened (e-mail scanners can trigger this) / first real restore (button press)
+  openedAt    DateTime?
+  redeemedAt  DateTime?
+
+  disabledAt   DateTime?
+  disabledById String?
+  closedAt     DateTime?
+  closedReason String?
+
+  completedAt    DateTime?
+  orderId        String?   @unique
+  order          Order?    @relation("IncompleteCheckoutOrder", fields: [orderId], references: [id], onDelete: SetNull)
+  // order total at completion (a real order)
+  completedValue Decimal?  @db.Decimal(12, 2)
+  // set only when the order followed a REDEEMED recovery link (this attempt's, or the attempt it was restarted from)
+  recoveredAt    DateTime?
+  recoveredFromId String?
+
+  emails IncompleteCheckoutEmail[]
+  events IncompleteCheckoutEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@index([status, nextEmailAt])
+  @@index([status, lastActivityAt])
+  @@index([customerId])
+  @@index([contactEmail])
+  @@index([contactPhone])
+  @@index([startedAt])
+  @@map("incomplete_checkouts")
+}
+
+// Outbox row for one recovery e-mail; same lease / unknown-outcome rules as the Phase 10A outbox. (checkoutId, sequence)
+// is UNIQUE: the slot is reserved by the INSERT. Only the SHA-256 of the link token is stored.
+model IncompleteCheckoutEmail {
+  id         String             @id @default(uuid())
+  checkoutId String
+  checkout   IncompleteCheckout @relation(fields: [checkoutId], references: [id], onDelete: Cascade)
+  sequence   Int
+  // 'auto' | 'manual'
+  trigger    String             @default("auto")
+
+  status         RecoveryEmailStatus @default(PENDING)
+  attempts       Int                 @default(0)
+  nextAttemptAt  DateTime            @default(now())
+  claimToken     String?
+  claimedAt      DateTime?
+  leaseExpiresAt DateTime?
+  // set (conditionally, under the lease) immediately BEFORE the provider is called: never re-queued automatically after it
+  sendStartedAt  DateTime?
+  // we cannot tell whether the provider accepted it: no automatic retry, no admin retry
+  outcomeUnknown Boolean             @default(false)
+  sentAt         DateTime?
+  // short, secret-free reason (never an address or a token)
+  lastError      String?
+  providerMessageId String?
+
+  tokenHash      String?   @unique
+  tokenExpiresAt DateTime?
+  openedAt       DateTime?
+  redeemedAt     DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@unique([checkoutId, sequence])
+  @@index([status, nextAttemptAt])
+  @@index([status, sentAt])
+  @@map("incomplete_checkout_emails")
+}
+
+// First-party funnel events. (checkoutId, eventKey) is UNIQUE so every event is recorded once however often the code runs
+// (e.g. "stage:PAYMENT", "email_sent:1"). No contact data, no IP, no user agent.
+model IncompleteCheckoutEvent {
+  id         String             @id @default(uuid())
+  checkoutId String
+  checkout   IncompleteCheckout @relation(fields: [checkoutId], references: [id], onDelete: Cascade)
+  // started | stage_reached | recovery_eligible | email_sent | link_opened | recovered | order_completed
+  type       String
+  eventKey   String
+  createdAt  DateTime           @default(now())
+
+  @@unique([checkoutId, eventKey])
+  @@index([type, createdAt])
+  @@map("incomplete_checkout_events")
+}
+
+// ============================================================================
+// Coupons
+// ============================================================================
+
+enum CouponDiscountScope {
+  // Existing behavior — discounts the order subtotal. Every coupon before
+  // this feature was implicitly this.
+  PRODUCT
+  // New — discounts only the delivery charge, never the product subtotal.
+  // Currently only produced by the post-order customer coupon (see
+  // CustomerCouponService) but not restricted to it at the schema level.
+  DELIVERY
+}
+
+model Coupon {
+  id            String       @id @default(uuid())
+  code          String       @unique
+  discountType  DiscountType
+  discountValue Decimal      @db.Decimal(12, 2)
+  minOrderValue Decimal?     @db.Decimal(12, 2)
+
+  maxUses  Int?
+  usedCount Int  @default(0)
+
+  startsAt  DateTime?
+  expiresAt DateTime?
+
+  isActive Boolean @default(true)
+
+  // Everything below is new and nullable/defaulted, so every existing
+  // coupon (global, product-discount, no phone/order restriction) is
+  // completely unaffected — discountScope defaults to PRODUCT, which is
+  // exactly what every coupon was before this field existed.
+  discountScope CouponDiscountScope @default(PRODUCT)
+
+  // Set only for a customer-specific coupon (see CustomerCouponService) —
+  // restricts redemption to whoever placed the original order, identified
+  // by phone number so it works for guest checkouts (no account to tie it
+  // to) as well as registered customers.
+  phoneNumber String?
+
+  // The order that generated this coupon, for traceability — nullable and
+  // unique: an ordinary admin-created coupon has none, and each eligible
+  // order generates at most one follow-up coupon. Named relation because
+  // this is a different relationship than `orders` below (orders that
+  // *redeemed* this coupon).
+  sourceOrderId String? @unique
+  sourceOrder   Order?  @relation("CouponSourceOrder", fields: [sourceOrderId], references: [id], onDelete: SetNull)
+
+  // MP15A — canonical phone key (order_phone_key / orderPhoneKey, e.g. "8801712345678") of the customer this
+  // AUTO-GENERATED coupon was issued to. UNIQUE, so one phone number can own at most one generated coupon no matter how
+  // it was typed or how many orders / concurrent requests there are. NULL for manually created coupons and for
+  // pre-existing duplicate generated coupons (kept untouched). Internal: never returned by any API.
+  generatedPhoneKey String? @unique
+
+  // Only meaningful when discountScope = DELIVERY: the reduced discount
+  // applied when the redeeming order ships to a zone NOT marked
+  // DeliveryCharge.isDhaka. discountValue above is used as-is for the
+  // Dhaka case. Nullable because ordinary PRODUCT coupons never set it.
+  outsideZoneDiscountValue Decimal? @db.Decimal(12, 2)
+
+  orders Order[]
+
+  @@index([code])
+  @@index([phoneNumber])
+  @@map("coupons")
+}
+
+// ============================================================================
+// Flash Sales
+// ============================================================================
+
+model FlashSale {
+  id            String       @id @default(uuid())
+  title         String
+  discountType  DiscountType @default(PERCENTAGE)
+  discountValue Decimal      @default(0) @db.Decimal(12, 2)
+  startsAt      DateTime
+  endsAt        DateTime
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+
+  // Which products participate in this sale. Deliberately a plain
+  // many-to-many (no per-product price/stock columns needed here, unlike
+  // Campaign) — the discount is uniform (discountType/discountValue above)
+  // and is computed at read time from each variation's own current price
+  // (see FlashSaleService), never written back to
+  // ProductVariation.price/salePrice or Inventory.quantity.
+  products Product[] @relation("FlashSaleProducts")
+
+  // Admin-chosen display order of the products above. Kept as a separate, additive
+  // table so the existing many-to-many (used by pricing, orders and the product
+  // payloads) is untouched. One row per (sale, product); see FlashSaleService.
+  positions FlashSaleProductPosition[]
+
+  @@index([startsAt, endsAt])
+  @@map("flash_sales")
+}
+
+model FlashSaleProductPosition {
+  flashSaleId String
+  productId   String
+  // 0-based; the storefront and the admin form both read in (position, productId) order
+  position    Int
+
+  flashSale FlashSale @relation(fields: [flashSaleId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([flashSaleId, productId])
+  @@index([flashSaleId, position])
+  @@index([productId])
+  @@map("flash_sale_product_positions")
+}
+
+model Campaign {
+  id       String   @id @default(uuid())
+  name     String
+  banner   String?
+  startsAt DateTime
+  endsAt   DateTime
+  isActive Boolean  @default(true)
+
+  products CampaignProduct[]
+
+  // EMERGENCY SCHEMA FIX (see audit report, "Prisma Schema / Relation
+  // Integrity" section): OrderItem.campaign (added in a previous pass, to
+  // snapshot which campaign priced a given order line for
+  // campaignStockLimit enforcement) declared its `@relation` pointing here
+  // but this inverse field was never added — every Prisma relation must be
+  // declared on both sides, so `prisma validate`/`generate` would have
+  // failed outright on this schema. This is that missing side; it carries
+  // no special behavior of its own, `onDelete: SetNull` lives on the
+  // OrderItem side.
+  orderItems OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([startsAt, endsAt])
+  @@map("campaigns")
+}
+
+// One row per product participating in a campaign. Deliberately its own
+// table (not an implicit many-to-many like FlashSale.products) because,
+// unlike a flash sale's single uniform discount, each product needs its
+// own campaign price and its own campaign stock limit.
+model CampaignProduct {
+  id String @id @default(uuid())
+
+  campaignId String
+  campaign   Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  // Display-time price override for this product within this campaign —
+  // computed/shown only when the campaign is active, and never written
+  // back to ProductVariation.price/salePrice (see CampaignService).
+  campaignPrice Decimal? @db.Decimal(12, 2)
+
+  // A configured planning/display figure — "intend to sell at most N units
+  // of this product through this campaign" — NOT a live counter. It is
+  // never written to or derived from Inventory.quantity, and placing an
+  // order does not decrement it: wiring real-time enforcement here would
+  // mean touching the order stock deduction path, which is out of scope
+  // for this task (see the campaign-stock safety note in CampaignService).
+  campaignStockLimit Int?
+
+  createdAt DateTime @default(now())
+
+  @@unique([campaignId, productId])
+  @@map("campaign_products")
+}
+
+// ============================================================================
+// Delivery Charge
+// ============================================================================
+
+model DeliveryCharge {
+  id       String  @id @default(uuid())
+  zoneName String  @unique
+
+  // DELIVERY-HIERARCHY EXTENSION (see audit report, "Delivery Zone"
+  // section): the task asked for a Division → District → City selector,
+  // but the existing architecture is a flat, admin-named zone list (just
+  // `zoneName` + `isDhaka`) with no Division/District/City reference data
+  // anywhere in this codebase. Rather than inventing a brand-new
+  // administrative-region schema and seeding it with an assumed dataset
+  // (a real "all Bangladesh divisions/districts/upazilas" reference table
+  // is a substantial, business-specific data decision this codebase gives
+  // no basis for), these two optional grouping fields extend the EXISTING
+  // model so an admin can optionally tag a zone with a division/district
+  // for a hierarchical checkout selector (see ShippingForm.tsx). Both are
+  // nullable and default to unset, so every existing zone/admin config is
+  // completely unaffected until an admin fills them in — zones with no
+  // division/district set simply continue showing in the flat list exactly
+  // as before. See the final report for why a full 3-level official
+  // administrative hierarchy was NOT built.
+  division String?
+  district String?
+
+  // "charge" is the base delivery fee, applied for any order up to
+  // baseWeight (kg). Above that, additionalCharge is billed per each
+  // additionalWeightUnit (kg) of weight over baseWeight.
+  // Example: baseWeight=1, charge=60, additionalWeightUnit=1, additionalCharge=15
+  //   -> "first 1 KG = 60, every additional 1 KG = 15"
+  charge               Decimal @db.Decimal(12, 2)
+  baseWeight           Float   @default(1)
+  additionalWeightUnit Float   @default(1)
+  additionalCharge     Decimal @default(0) @db.Decimal(12, 2)
+
+  // WEIGHT-BAND TARIFF (optional, per zone). When `useWeightBands` is true the
+  // three rates below REPLACE the base/additional model above for this zone:
+  //   up to 500 g                 -> bandFirstCharge
+  //   above 500 g, up to 1,000 g  -> + bandSecondCharge   (the "next 500 g")
+  //   above 1,000 g               -> + bandExtraCharge for EACH started 1,000 g
+  // The rates are INCREMENTS that add up (e.g. 1,500 g = first + second + 1 x
+  // extra). All three are nullable with no default: nothing is invented, and
+  // every existing zone keeps `useWeightBands = false` (legacy model, unchanged)
+  // until an admin enters real rates. While bands are on, `charge` is kept equal
+  // to bandFirstCharge so "from ৳X" displays stay correct.
+  useWeightBands   Boolean  @default(false)
+  bandFirstCharge  Decimal? @db.Decimal(12, 2)
+  bandSecondCharge Decimal? @db.Decimal(12, 2)
+  bandExtraCharge  Decimal? @db.Decimal(12, 2)
+
+  isActive Boolean @default(true)
+
+  // Estimated delivery window for this zone, in days (admin-editable). Both null = "no
+  // estimate configured": the storefront then simply hides the estimate. Always both set or
+  // both null, and max >= min (enforced in DeliveryChargeService).
+  minDeliveryDays Int?
+  maxDeliveryDays Int?
+
+  // Admin-set flag marking this zone as "Dhaka" for features that need
+  // that distinction (currently: the customer-specific post-order delivery
+  // coupon — see Coupon.outsideZoneDiscountValue). Defaults to false so
+  // every existing zone is unaffected until an admin explicitly marks one.
+  isDhaka Boolean @default(false)
+
+  orders Order[]
+
+  @@index([division, district])
+  @@map("delivery_charges")
+}
+
+// Optional adjustments layered on top of the zone/weight calculation above
+// (see calculateDeliveryCharge + applyDeliveryChargeRules in
+// delivery-charge.util.ts, the single centralized place both order
+// creation and the checkout preview call). With no rules configured,
+// behavior is identical to before this model existed — this is additive,
+// not a replacement for the existing zone system. `conditions`/`action`
+// are intentionally JSON rather than dedicated columns: the specific
+// business rules (which condition types, which actions) haven't been
+// supplied by the client yet, so the shape is kept open for whatever gets
+// defined later rather than guessing at a fixed schema now. The
+// conditionType/actionType strings below are the ones the evaluator
+// currently understands (see delivery-charge.util.ts); adding a new type
+// later is a small, additive change there, not a schema rewrite.
+model DeliveryChargeRule {
+  id       String  @id @default(uuid())
+  name     String
+  isActive Boolean @default(true)
+  // Lower priority values are evaluated first; the first matching rule's
+  // action is applied (rules don't stack) — kept simple and predictable
+  // until the client specifies whether/how multiple rules should combine.
+  priority Int     @default(0)
+
+  // Currently supported: "MIN_ORDER_AMOUNT", "ZONE", "MIN_QUANTITY".
+  // params shape depends on the type, e.g. {"amount": 1000} or
+  // {"zoneId": "..."} or {"quantity": 5}.
+  conditionType String
+  conditionParams Json
+
+  // Currently supported: "FREE_DELIVERY", "FLAT_DISCOUNT", "PERCENTAGE_DISCOUNT", "FLAT_OVERRIDE".
+  // params shape depends on the type, e.g. {"amount": 20} or {"percent": 50}.
+  actionType   String
+  actionParams Json
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, priority])
+  @@map("delivery_charge_rules")
+}
+
+// ============================================================================
+// Orders
+// ============================================================================
+
+// SALES CHANNEL an order was received through. Independent of payment method
+// and order status. NULL on an order means the origin was not recorded (every
+// order created before this field existed) — it is deliberately NOT
+// back-filled, because history cannot prove where those orders came from.
+// Where an order number came from: allocated by the system (per-shop or global sequence) or typed by
+// an admin for an order that originates on a third-party channel.
+enum OrderNumberSource {
+  GENERATED
+  EXTERNAL
+}
+
+enum OrderSource {
+  BIKUBUY
+  FACEBOOK
+  INSTAGRAM
+  WHATSAPP
+  TIKTOK
+  WEBSITE
+  OTHER
+}
+
+// PHASE 11EE — UNIFIED ORDER ARCHITECTURE. Every sales platform (Bikubuy's own storefront and every third-party
+// marketplace / social channel) is one row here. `key` is the normalized identity (lower-case, single spaces/dashes), so
+// "Daraz", "daraz " and "DARAZ" are the SAME platform and cannot create the same external order twice.
+enum OrderPlatformType {
+  OWN_STORE
+  MARKETPLACE
+  SOCIAL
+  OTHER
+}
+
+model OrderPlatform {
+  id        String            @id @default(uuid())
+  key       String            @unique @db.VarChar(60)
+  name      String            @db.VarChar(60)
+  type      OrderPlatformType @default(MARKETPLACE)
+  isSystem  Boolean           @default(false)
+  isActive  Boolean           @default(true)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt @default(now())
+  orders    Order[]
+
+  @@map("order_platforms")
+}
+
+// PHASE 11CA: HOW an order entered the system (stored, so it never has to be guessed from other columns).
+// Distinct from OrderSource (the sales channel/platform the customer used) and from importSource (the import
+// adapter). NULL on every order created before this column existed; readers fall back to
+// resolveOrderCreationChannel() (orders/order-foundation.util.ts), which derives it from the legacy columns.
+//   WEBSITE      storefront checkout            ADMIN        manual order entered by staff
+//   CSV_IMPORT   bulk file import               THIRD_PARTY  pushed by an external platform integration (reserved)
+enum OrderCreationChannel {
+  WEBSITE
+  ADMIN
+  CSV_IMPORT
+  THIRD_PARTY
+}
+
+model Order {
+  id            String        @id @default(uuid())
+  orderNumber   String        @unique
+  // PER-SHOP NUMBERING: the shop whose sequence numbered this order (derived from the cart's products,
+  // see orders/numbering). Null for historical orders and orders that belong to no single shop - those
+  // keep using the global sequence. orderNumberSource tells system numbers from admin-typed external ones;
+  // externalOrderNumber keeps the original text of an external number.
+  storeId             String?
+  store               Store?            @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  orderNumberSource   OrderNumberSource @default(GENERATED)
+  externalOrderNumber String?
+  // Storefront checkout idempotency key (client-generated, one per checkout attempt). The UNIQUE index makes
+  // "one key = one order" a database guarantee that commits (or rolls back) together with the order itself: a
+  // retry with the same key returns the original order instead of creating or charging stock twice.
+  // NULL for orders created without a key (admin orders, older clients); NULLs never collide.
+  idempotencyKey      String?       @unique
+  // Set only when checkout's opaque session key resolves to an active, consent-marked analytics session.
+  // Deleting analytics data nulls this relation and never deletes or rewrites the order.
+  analyticsSessionId  String?
+  analyticsSession    AnalyticsSession? @relation("AnalyticsAttributedOrders", fields: [analyticsSessionId], references: [id], onDelete: SetNull)
+  // ABANDONED-CART RECOVERY attribution: the recovery record this order was attributed to (at most one).
+  abandonedCartRecovery AbandonedCartRecovery?
+  // INCOMPLETE CHECKOUT RECOVERY (Phase 10B): the checkout attempt this order completed (at most one).
+  incompleteCheckout    IncompleteCheckout?     @relation("IncompleteCheckoutOrder")
+  status        OrderStatus   @default(PENDING)
+  paymentStatus PaymentStatus @default(UNPAID)
+
+  customerName    String
+  customerPhone   String
+  customerEmail   String?
+  shippingAddress String
+
+  // DELIVERY-ZONE PERSISTENCE FIX (see audit report, "Delivery Zone"
+  // section): previously only the final computed `deliveryCharge` number
+  // was stored — there was no way to know which zone a historical order
+  // actually used. `deliveryZoneId` is nullable and SetNull on delete so
+  // removing a zone later never blocks or corrupts past orders, and
+  // `deliveryZoneNameSnapshot` preserves the zone's name as it was at order
+  // time even if the zone is later renamed or deleted — the same
+  // snapshot-on-write pattern OrderItem already uses for product name/SKU.
+  // APPROXIMATE ORDER ORIGIN (where the customer was when ordering, from their IP).
+  // NOT the delivery destination. IP geolocation is inaccurate (VPN / proxy / mobile
+  // networks), so it is informational only. Privacy: the raw IP is never stored, only a
+  // masked form (IPv4 a.b.c.0 / IPv6 first 48 bits) plus the resolved place. All nullable.
+  originIpMasked String?
+  originCountry  String?
+  originRegion   String?
+  originCity     String?
+  originGeoSource String? // 'header' | 'lookup'
+  originGeoAt    DateTime?
+
+  // FAILED DELIVERY handling: set to PENDING when the order enters FAILED_DELIVERY (the parcel is
+  // coming back); an admin marks it RECEIVED once the returned parcel reaches the store. Separate
+  // from the main order status and from payment. Null for every order that never failed delivery.
+  failedDeliveryStatus    FailedDeliveryStatus?
+  failedDeliveryUpdatedAt DateTime?
+
+  deliveryZoneId          String?
+  deliveryZone            DeliveryCharge? @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
+  deliveryZoneNameSnapshot String?
+
+  subtotal       Decimal @db.Decimal(12, 2)
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  deliveryCharge Decimal @default(0) @db.Decimal(12, 2)
+  // Customer-paid platform fee, charged once per storefront order and
+  // snapshotted here at order time (see orders/platform-fee.util.ts), so a
+  // later change to the `platform_fee` setting never alters past orders.
+  // 0 on every order created before this column existed.
+  // total = subtotal - discountAmount + deliveryCharge + platformFee
+  platformFee    Decimal @default(0) @db.Decimal(12, 2)
+  // MINI PHASE 11: what the fee in `platformFee` is. 'PLATFORM' = the historical platform fee (every
+  // order that existed before this column, via the default); 'COD' = the 1% COD fee of a storefront
+  // order (see orders/cod-fee.util.ts). The amount still lives in `platformFee`, so every
+  // total / refund / invoice formula keeps carrying it exactly once.
+  feeKind        String  @default("PLATFORM") @db.VarChar(20)
+  codFeeSnapshot Decimal? @db.Decimal(12, 2)
+  codFeeManual   Boolean @default(false)
+  total          Decimal @db.Decimal(12, 2)
+
+  couponId String?
+  coupon   Coupon? @relation(fields: [couponId], references: [id], onDelete: SetNull)
+
+  // The customer-specific coupon generated FROM this order (if eligible —
+  // see CustomerCouponService), as opposed to `coupon` above, which is
+  // whatever coupon (if any) THIS order redeemed. One-to-one from the
+  // order's side since each eligible order generates at most one
+  // follow-up coupon.
+  generatedCoupon Coupon? @relation("CouponSourceOrder")
+
+  createdById String?
+  createdBy   User?   @relation("OrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  // Sales channel. Storefront checkout always writes BIKUBUY; admin manual
+  // orders choose it. sourceName = channel/site name for WEBSITE / OTHER (and
+  // optionally for the others); sourceUrl = optional profile / post / site /
+  // external-order link. Both are admin-only data (never sent to customers).
+  sourcePlatform OrderSource?
+  sourceName     String?
+  sourceUrl      String?
+
+  // Nullable: checkout remains guest-friendly. When the customer is logged
+  // in, the frontend passes their id so the order shows up in "My Orders".
+  customerId String?
+  customer   User?   @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: SetNull)
+
+  items    OrderItem[]
+  reviews  Review[]
+  invoice  Invoice?
+  payments Payment[]
+
+  // PHASE 11CC — SOFT DELETE. A deleted order keeps every row (items, payments, invoice, history, stock ledger).
+  // deletedAt IS NULL = live. Only CANCELLED (already restocked) orders can be deleted, so delete/restore never move
+  // stock. deletedById is a plain column (no FK) so the record of who deleted survives user removal.
+  deletedAt    DateTime?
+  deletedById  String?
+  deleteReason String?   @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@index([deletedAt])
+  @@index([status])
+  @@index([orderNumber])
+  @@index([createdAt])
+  @@index([analyticsSessionId])
+  @@index([customerId])
+  // Every order creation runs two queries filtered by
+  // (customerPhone, createdAt-range, status) — enforceDuplicateOrderBlock
+  // and rejectIfExactDuplicate in OrdersService — with no index to support
+  // either. Without this, both become a full table scan on the `orders`
+  // table on every single checkout, and it only gets worse as order volume
+  // grows. Composite (not just customerPhone alone) because createdAt is
+  // always filtered alongside it in both call sites.
+  @@index([customerPhone, createdAt])
+  @@index([sourcePlatform])
+  // P6: "My orders" (findByCustomer) filters by customerId and sorts by
+  // createdAt desc; the admin list filters by paymentStatus. Additive indexes
+  // only (see migration 20261110010000_p6_order_indexes).
+  @@index([customerId, createdAt])
+  @@index([paymentStatus])
+  @@index([storeId, createdAt])
+  // THIRD-PARTY IMPORT TRACEABILITY (additive; all NULL for website/manual orders). An order with
+  // importSource set was created by the bulk-import module from an external export: it never moved Bikubuy
+  // stock, consumed a coupon or created a payment record. (importSource, externalOrderId) is UNIQUE, so one
+  // external order can exist at most once no matter how often a file is uploaded or retried.
+  importSource     String?  @db.VarChar(60)
+  externalOrderId  String?  @db.VarChar(120)
+  importBatchId    String?
+  importRowId      String?
+  externalPaymentStatus String? @db.VarChar(60) // as reported by the source; NOT a Bikubuy payment record
+  externalStatus   String?  @db.VarChar(60)     // as reported by the source; the Bikubuy status is separate
+  importedAt       DateTime?
+
+  // PHASE 11CA - ORDER DATA FOUNDATION (additive; every column NULL on pre-existing orders, nothing is back-filled
+  // with invented values). Existing columns are reused wherever they already carry the fact:
+  //   internal number            orderNumber (unique)          external number   externalOrderNumber / externalOrderId
+  //   customer snapshot          customerName/Phone/Email      address (text)    shippingAddress
+  //   delivery zone snapshot     deliveryZoneId + deliveryZoneNameSnapshot
+  // The columns below are only the facts that had no home:
+  creationChannel      OrderCreationChannel?
+  paymentMethodSnapshot String?  @db.VarChar(40)   // payment method chosen at order time (V1: "cod"); Payment rows hold the money
+  // Structured copy of the delivery address at order time (division / district / area / postcode / landmark ...).
+  // shippingAddress stays the human-readable text; this is the machine-readable twin.
+  shippingAddressSnapshot Json?
+  deliveryEstimateSnapshot String? @db.VarChar(120) // zone delivery estimate text as shown at order time
+  deliveryWeightKgSnapshot Decimal? @db.Decimal(10, 3) // billable weight the delivery charge was computed from
+  // Coupon as it was applied (the coupon row can later be edited, expired or deleted).
+  couponCodeSnapshot     String?       @db.VarChar(64)
+  couponDiscountType     DiscountType?
+  couponDiscountValue    Decimal?      @db.Decimal(12, 2)
+
+  // PHASE 11EE - UNIFIED PLATFORM IDENTITY (additive; NULL on every pre-existing order, nothing is back-filled: readers
+  // derive the identity of legacy rows with resolveOrderIdentity()). Third-party orders written from 11EE on carry the
+  // platform row + the platform's own order id; (platformId, platformOrderId) is UNIQUE, so one external order exists at
+  // most once per platform. The legacy (importSource, externalOrderId) pair is still written and still UNIQUE.
+  // Bikubuy storefront orders keep platformId NULL: their identity is derived (platform "Bikubuy", id = orderNumber).
+  platformId      String?
+  platform        OrderPlatform? @relation(fields: [platformId], references: [id], onDelete: Restrict)
+  platformOrderId String?  @db.VarChar(120)
+
+  // PHASE 11EE - COURIER-COMPATIBLE FIELDS. Data placeholders only: no courier API is called anywhere. A later courier
+  // phase fills them; all NULL until then.
+  courierName          String?   @db.VarChar(60)
+  courierConsignmentId String?   @db.VarChar(120)
+  trackingNumber       String?   @db.VarChar(120)
+  trackingUrl          String?   @db.VarChar(500)
+  courierStatus        String?   @db.VarChar(60)
+  courierSyncedAt      DateTime?
+
+  @@unique([importSource, externalOrderId])
+  // PHASE 11EH — ORDER OFFLOADING. NULL = a normal live order. Set = the order's line items and structured address snapshot
+  // were moved into a verified package (OrderOffloadPackage); the header row, payments, invoice and history stay.
+  offloadedAt      DateTime?
+  offloadPackageId String?
+
+  @@unique([platformId, platformOrderId])
+  @@index([platformId])
+  @@index([trackingNumber])
+  @@index([importBatchId])
+  @@index([creationChannel])
+  @@index([externalOrderNumber])
+  @@index([offloadedAt])
+  @@index([failedDeliveryStatus], map: "orders_failedDeliveryStatus_idx")
+  @@map("orders")
+}
+
+model OrderItem {
+  id String @id @default(uuid())
+
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  productVariationId String?
+  productVariation   ProductVariation? @relation(fields: [productVariationId], references: [id], onDelete: SetNull)
+
+  productNameSnapshot String
+  skuSnapshot         String?
+
+  // CAMPAIGN-STOCK-LIMIT FIX (see audit report, "Campaign Stock Limit"
+  // section): enforcing `CampaignProduct.campaignStockLimit` atomically
+  // requires knowing how many units have already been sold *through that
+  // specific campaign* for this product — which isn't derivable from
+  // OrderItem at all without recording which campaign (if any) priced this
+  // line item, since the same product can also sell at other times/prices
+  // outside the campaign. Nullable and SetNull on delete: a line item that
+  // wasn't campaign-priced has no campaign, and deleting a campaign later
+  // must not touch historical order data (same pattern as
+  // productVariationId above).
+  campaignId String?
+  campaign   Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+
+  unitPrice Decimal @db.Decimal(12, 2)
+  quantity  Int
+  lineTotal Decimal @db.Decimal(12, 2)
+
+  // PHASE 11CA - item snapshots (additive, NULL on pre-existing lines). unitPrice / lineTotal / productNameSnapshot /
+  // skuSnapshot already exist and are reused. These record what was true at order time even if the product,
+  // variation or campaign is later changed or deleted.
+  listPriceSnapshot      Decimal? @db.Decimal(12, 2) // regular price before any campaign / sale price
+  discountAmountSnapshot Decimal? @db.Decimal(12, 2) // per-unit reduction applied (listPrice - unitPrice)
+  purchasePriceSnapshot  Decimal? @db.Decimal(12, 2) // cost price at order time (margin reports)
+  variationLabelSnapshot String?  @db.VarChar(255)   // e.g. "Black / M"
+  imageSnapshot          String?
+  weightSnapshot         Float?
+  campaignNameSnapshot   String?  @db.VarChar(255)
+  promotionTypeSnapshot  String?  @db.VarChar(20)
+  promotionNameSnapshot  String?  @db.VarChar(255)
+  promotionBasePriceSnapshot Decimal? @db.Decimal(12, 2)
+  promotionDiscountAmountSnapshot Decimal? @db.Decimal(12, 2)
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([productVariationId])
+  @@index([campaignId])
+  // MINI PHASE 14A: covers the per-product "orders containing the product" aggregation (index-only on the join key)
+  @@index([productId, orderId])
+  @@map("order_items")
+}
+
+// ============================================================================
+// Invoice
+// ============================================================================
+
+model Invoice {
+  id            String   @id @default(uuid())
+  orderId       String   @unique
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  invoiceNumber String   @unique
+  pdfUrl        String?
+  // Frozen copy of the financial/customer data at the moment the invoice was
+  // issued (customer, address, line items, subtotal, discount, delivery,
+  // total). The PDF is rendered from this, so later edits to the order never
+  // rewrite an issued invoice. NULL on invoices issued before this column
+  // existed — those keep rendering from the live order as before.
+  snapshot      Json?
+  createdAt     DateTime @default(now())
+
+  @@map("invoices")
+}
+
+// PHASE 12C-A - PRINT AUDIT LOG. One row per order per printed document (invoice / picking checklist / shipping label), so
+// "who printed what, when, and how many times" is answerable and a reprint is visible. Plain columns, no foreign keys:
+// the record of a print survives the order being deleted/offloaded and the user being removed (same pattern as
+// Order.deletedById). documentType is one of INVOICE | PICKING_LIST | SHIPPING_LABEL (validated by the application).
+model OrderPrintLog {
+  id           String   @id @default(uuid())
+  batchId      String
+  documentType String   @db.VarChar(20)
+  orderId      String
+  orderNumber  String   @db.VarChar(120)
+  printedById  String?
+  printedAt    DateTime @default(now())
+
+  @@index([orderId, documentType])
+  @@index([batchId])
+  @@index([printedAt])
+  @@map("order_print_logs")
+}
+
+// PHASE 12CE - INVOICE DELIVERY LOG. One row per (invoice, recipient address) that was ever emailed, so "was this invoice sent, to
+// whom (masked in every report), when, by whom, and did it really leave" is answerable from the database, a failed send can be
+// retried on the SAME row, and a second send of the same invoice to the same address is refused unless someone deliberately
+// resends. Plain columns, no foreign keys (same pattern as OrderPrintLog): the record of a send survives the order being
+// deleted / offloaded and the user being removed.
+//  status: SENDING | SENT | FAILED | UNKNOWN (validated by the application)
+//    SENT    = the SMTP server ACCEPTED the message (acceptance is not proof of inbox delivery; it is the strongest signal SMTP gives)
+//    FAILED  = provably NOT accepted (could not connect, auth refused, recipient refused ...)
+//    UNKNOWN = the server MAY have accepted it (timeout while the body was in flight, or the process died mid-send). Never re-sent
+//              automatically: a person must confirm, because that could deliver the invoice twice.
+//  dedupeKey (UNIQUE): `invoice-send:<invoiceId>:<recipient>` for the first send, `invoice-resend:<invoiceId>:<recipient>:<requestId>`
+//    for a deliberate resend. The unique constraint, not application code, is what stops two concurrent sends.
+model InvoiceDelivery {
+  id                String    @id @default(uuid())
+  batchId           String    @db.VarChar(64)
+  invoiceId         String
+  orderId           String
+  invoiceNumber     String    @db.VarChar(120)
+  orderNumber       String    @db.VarChar(120)
+  channel           String    @default("EMAIL") @db.VarChar(20)
+  recipient         String    @db.VarChar(254)
+  dedupeKey         String?   @unique @db.VarChar(400)
+  status            String    @db.VarChar(20)
+  attempts          Int       @default(0)
+  providerId        String?   @db.VarChar(40)
+  providerMessageId String?   @db.VarChar(300)
+  errorCode         String?   @db.VarChar(60)
+  errorMessage      String?   @db.VarChar(300)
+  requestedById     String?
+  requestId         String?   @db.VarChar(64)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  lastAttemptAt     DateTime?
+  sentAt            DateTime?
+
+  @@index([invoiceId, createdAt])
+  @@index([batchId])
+  @@index([orderId])
+  @@index([status, updatedAt])
+  @@map("invoice_deliveries")
+}
+
+// ============================================================================
+// Payment
+// ============================================================================
+
+model Payment {
+  id      String @id @default(uuid())
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  gateway String
+  amount  Decimal       @db.Decimal(12, 2)
+  status  PaymentStatus @default(UNPAID)
+
+  txnId       String? @unique
+  rawResponse Json?
+
+  // ACCOUNTING (Phase 3) — who/why/where for every money row. All nullable:
+  // rows written before this column existed keep NULL (never back-filled with
+  // invented values).
+  //  recordedById       the admin who recorded the row (NULL = legacy / system)
+  //  source             ADMIN_PAYMENTS | ADMIN_ORDER_STATUS | ORDER_CREATE
+  //  reason             free text; REQUIRED for refunds
+  //  idempotencyKey     client retry key; unique, so a replay can never insert twice
+  //  platformFeeAmount  portion of a REFUNDED row that is the platform fee
+  //                     (NULL on non-refund / legacy rows)
+  recordedById      String?
+  recordedBy        User?    @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  source            String?  @db.VarChar(30)
+  reason            String?  @db.VarChar(500)
+  idempotencyKey    String?  @unique @db.VarChar(100)
+  platformFeeAmount Decimal? @db.Decimal(12, 2)
+
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+  // Date-range money reports filter by createdAt and split by status.
+  @@index([createdAt, status])
+  @@map("payments")
+}
+
+// ============================================================================
+// Media
+// ============================================================================
+
+model Media {
+  id String @id @default(uuid())
+
+  provider String  @default("cloudinary")
+  publicId String? @unique
+
+  url       String
+  secureUrl String?
+
+  fileName String?
+  mimeType String?
+
+  format String?
+  width  Int?
+  height Int?
+
+  bytes     Int?
+  sizeBytes Int?
+
+  folder String?
+
+  uploadedById String?
+
+  createdAt DateTime @default(now())
+
+  @@index([folder])
+  @@map("media")
+}
+
+// ============================================================================
+// CMS / Settings
+// ============================================================================
+
+model SiteSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@map("site_settings")
+}
+
+model Banner {
+  id        String   @id @default(uuid())
+  title     String?
+  image     String
+  link      String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@map("banners")
+}
+
+model CategoryBanner {
+  id         String   @id @default(uuid())
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  image      String
+  isActive   Boolean  @default(true)
+
+  @@index([categoryId])
+  @@map("category_banners")
+}
+
+model PopupModal {
+  id       String    @id @default(uuid())
+  title    String?
+  image    String?
+  content  String?
+  link     String?
+  isActive Boolean   @default(false)
+  startsAt DateTime?
+  endsAt   DateTime?
+
+  @@map("popup_modals")
+}
+
+// A durable record of admin-facing reminders/notifications — currently
+// only campaign/flash-sale start-date reminders (see the campaign-reminder
+// BullMQ queue in src/queue), but generic enough (type + optional related
+// entity) that other reminder kinds could reuse it later without a schema
+// change.
+model AdminNotification {
+  id          String   @id @default(uuid())
+  type        String
+  message     String
+  relatedId   String?
+  relatedType String?
+  // Admin page the notification opens (e.g. /admin/sales/orders/<id>); null = generic list.
+  link        String?
+  // Prevents the same event notifying twice (e.g. "order:<id>"); unique when set.
+  dedupeKey   String?  @unique
+  // LEGACY GLOBAL READ FLAG (final-polish-era bug — see section 16 of the
+  // RBAC foundation-phase spec) — kept only as the historical snapshot used
+  // by the one-time migration below (migrateNotificationReadState in
+  // seed.ts): "if it was globally marked read before this migration, treat
+  // it as already-read for every current admin/staff user going forward."
+  // Nothing in the notifications module reads or writes this column
+  // anymore; NotificationRecipient.isRead below is the actual per-user read
+  // state and is what every service/controller method uses now.
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  recipients NotificationRecipient[]
+
+  @@index([isRead])
+  @@index([createdAt])
+  @@map("admin_notifications")
+}
+
+// READ/UNREAD STATE MUST BE PER-RECIPIENT (section 16) — a notification is
+// created once and fanned out to every relevant admin/staff user at that
+// moment (see NotificationsService.create()); each recipient's read state
+// is its own row here, so Admin A marking it read has no effect on whether
+// Admin B still sees it as unread.
+model NotificationRecipient {
+  id             String    @id @default(uuid())
+  notificationId String
+  userId         String
+  isRead         Boolean   @default(false)
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  notification AdminNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([notificationId, userId])
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
+  @@map("notification_recipients")
+}
+
+model Policy {
+  id      String @id @default(uuid())
+  type    String @unique
+  content String
+
+  @@map("policies")
+}
+
+model ContactAddress {
+  id        String  @id @default(uuid())
+  label     String
+  address   String
+  phone     String?
+  email     String?
+  isPrimary Boolean @default(false)
+
+  @@map("contact_addresses")
+}
+
+model ContactFormField {
+  id        String  @id @default(uuid())
+  label     String
+  fieldKey  String  @unique
+  type      String  @default("text")
+  required  Boolean @default(false)
+  sortOrder Int     @default(0)
+
+  @@map("contact_form_fields")
+}
+
+model ContactMessage {
+  id        String   @id @default(uuid())
+  // Public-facing identifier for this contact case — never the raw `id`
+  // above. Generated once at creation (see ContactService.create /
+  // generateCaseNumber) and immutable afterward, so any future reply/
+  // exchange feature has a stable, non-guessable value to associate
+  // follow-up messages with instead of minting a new one per message.
+  caseNumber String   @unique
+  data      Json
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([isRead])
+  @@map("contact_messages")
+}
+
+model Query {
+  id        String  @id @default(uuid())
+  question  String
+  answer    String
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+
+  @@map("queries")
+}
+
+// A newsletter contact. Created by the public sign-up form (email only), by an admin, or by a
+// CSV/XLSX import (name / email / phone). `email` is the primary address (unique); `extraEmails`
+// holds additional addresses of the same person. Each channel keeps its OWN last-send status so
+// Email, WhatsApp and SMS are never mixed.
+model Subscriber {
+  id          String   @id @default(uuid())
+  email       String?  @unique
+  extraEmails String[] @default([])
+  name        String?
+  phone       String?
+  // 'signup' | 'admin' | 'import'
+  source      String   @default("signup")
+
+  emailStatus     ContactChannelStatus @default(NONE)
+  emailStatusAt   DateTime?
+  emailError      String?
+  whatsappStatus  ContactChannelStatus @default(NONE)
+  whatsappStatusAt DateTime?
+  whatsappError   String?
+  smsStatus       ContactChannelStatus @default(NONE)
+  smsStatusAt     DateTime?
+  smsError        String?
+
+  // MARKETING CONSENT (Serial 03). Importing / ordering / registering is NEVER consent: a contact is emailable only
+  // when consentStatus = OPTED_IN. Evidence = when, how (source), what wording (version) and who recorded it.
+  consentStatus       MarketingConsentStatus @default(NONE)
+  consentAt           DateTime?
+  // 'signup_form' | 'admin_manual' | 'import_confirmed' | 'reconsent' | 'legacy_signup'
+  consentSource       String?
+  consentNote         String?
+  consentTextVersion  String?
+  consentRecordedById String?
+  withdrawnAt         DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([phone])
+  @@index([createdAt])
+  @@index([consentStatus])
+  @@index([extraEmails], type: Gin)
+  @@map("subscribers")
+}
+
+enum MarketingConsentStatus {
+  NONE
+  OPTED_IN
+  WITHDRAWN
+}
+
+// Durable opt-out, keyed by the normalised ADDRESS (not by subscriber id) so deleting/re-importing a contact can
+// never lose it. Active while liftedAt IS NULL. Checked at audience build AND again right before every send.
+model MarketingSuppression {
+  id         String            @id @default(uuid())
+  channel    NewsletterChannel
+  // normalised e-mail (EMAIL) or international digits (WHATSAPP / SMS)
+  target     String
+  reason     SuppressionReason @default(UNSUBSCRIBED)
+  // 'unsubscribe_link' | 'one_click' | 'admin'
+  source     String
+  campaignId String?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @default(now()) @updatedAt
+  liftedAt   DateTime?
+  liftedById String?
+  liftNote   String?
+
+  @@unique([channel, target])
+  @@index([liftedAt])
+  @@map("marketing_suppressions")
+}
+
+enum SuppressionReason {
+  UNSUBSCRIBED
+  ADMIN_BLOCK
+}
+
+enum ContactChannelStatus {
+  NONE
+  PENDING
+  SENT
+  FAILED
+}
+
+enum NewsletterChannel {
+  EMAIL
+  WHATSAPP
+  SMS
+}
+
+// ============================================================================
+// Newsletter / bulk email
+// ============================================================================
+
+enum NewsletterCampaignStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  // admin paused: the dispatcher claims no PENDING recipient of a paused campaign (in-flight sends finish)
+  PAUSED
+}
+
+enum NewsletterRecipientStatus {
+  PENDING
+  SENDING
+  // accepted by the provider (SMTP server / WhatsApp / SMS gateway). NOT proof of delivery.
+  SENT
+  FAILED
+  // not attempted: contact invalid or provider not configured
+  SKIPPED
+  // not sent on purpose: the contact unsubscribed / withdrew consent / was suppressed after the campaign was created
+  SUPPRESSED
+}
+
+// One admin-initiated send (single recipient or bulk) — the persisted
+// record of "what was sent, to how many, and how did it go" the admin
+// panel reads from (see NewsletterService). Counts are denormalized
+// (sentCount/failedCount) purely so the list view doesn't need to
+// aggregate NewsletterRecipient on every read; NewsletterRecipient rows
+// remain the source of truth for per-recipient status.
+model NewsletterCampaign {
+  id      String @id @default(uuid())
+  subject String
+  body    String
+
+  channel NewsletterChannel @default(EMAIL)
+  // Sent by the admin UI with every send action: a double click / retry of the same request can
+  // never create a second campaign (unique) and so never sends twice.
+  idempotencyKey String? @unique
+  createdById    String?
+
+  status           NewsletterCampaignStatus @default(PENDING)
+  totalRecipients  Int                      @default(0)
+  sentCount        Int                      @default(0)
+  failedCount      Int                      @default(0)
+
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+  pausedAt    DateTime?
+
+  // Selection outcome summary written once at creation: per-source counts and exclusion counts by reason (no addresses).
+  audienceSummary Json?
+
+  recipients NewsletterRecipient[]
+  events     NewsletterRecipientEvent[]
+
+  @@map("newsletter_campaigns")
+}
+
+// One row per recipient per campaign — created up front (all PENDING) when
+// the campaign is queued, then updated by the worker as each send
+// resolves. The unique constraint doubles as the "don't email the same
+// address twice for one campaign" guard if the same address were somehow
+// selected via two different criteria (e.g. both a subscriber and a
+// customer with the same email).
+model NewsletterRecipient {
+  id         String             @id @default(uuid())
+  campaignId String
+  campaign   NewsletterCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  // The address this message goes to: an e-mail for EMAIL campaigns, a phone for WHATSAPP / SMS.
+  target String
+  email  String?
+  phone  String?
+  name   String?
+  subscriberId String?
+  status NewsletterRecipientStatus @default(PENDING)
+  // Durable, Redis-free delivery state (claimed by NewsletterDispatcher with SKIP LOCKED).
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lockedAt      DateTime?
+  // id returned by the provider when it ACCEPTED the message (acceptance is not delivery).
+  providerMessageId String?
+  // true when the provider MAY have accepted the message but we never saw the answer (timeout, reset,
+  // 5xx, crash). Never re-sent automatically; an admin can re-send deliberately.
+  outcomeUnknown Boolean @default(false)
+  // Set only on failure — the SMTP/transport error message, for the admin
+  // to see why a specific recipient failed.
+  failureReason String?
+  sentAt        DateTime?
+  // Claim OWNERSHIP (Prompt 2A). A fresh random token is generated by the atomic claim statement for every claim and
+  // cleared whenever the claim ends (hand-back, retry, stale recovery, final status). A worker may only gate,
+  // release, settle, retry or finish a row while it still holds the exact token, so a stalled worker can never act on
+  // a row that was recovered and claimed again by someone else.
+  claimToken String?
+  // Set (atomically, together with the pause check) right before the message is handed to the mail provider.
+  // NULL on a stale SENDING row => the message was never handed over, so it can safely return to PENDING;
+  // NOT NULL => it may have been sent: recorded as outcome unknown and never re-sent automatically.
+  handoffAt DateTime?
+
+  // RECIPIENT SOURCES (Newsletter V1). `sourceType` is the winning (deterministic precedence) source of the single
+  // recipient row: 'SUBSCRIBER' | 'MANUAL' | 'CUSTOMER' | 'PURCHASER' (NULL on rows created before sources existed).
+  // `sources` keeps EVERY source that matched this normalised address: [{ type, ref }] (ref = an id, never an address).
+  sourceType        String?
+  sources           Json?
+  // Link to a Manual Bulk Email entry (its own consent evidence is re-checked at send time). Plain id, no FK, so
+  // deleting a manual entry never deletes campaign history.
+  manualRecipientId String?
+  // Last state change (Prisma writes it automatically; the dispatcher's raw SQL sets it explicitly).
+  updatedAt DateTime @default(now()) @updatedAt
+
+  events NewsletterRecipientEvent[]
+
+  @@unique([campaignId, target])
+  @@index([campaignId, status])
+  @@index([status, nextAttemptAt])
+  @@index([campaignId, updatedAt])
+  @@index([campaignId, sourceType])
+  @@map("newsletter_recipients")
+}
+
+// DURABLE RECIPIENT AUDIT + SSE EVENT LOG. Append-only: rows are never updated or rewritten. `id` is the SSE cursor
+// (monotonic per database). No e-mail addresses and no message content: the recipient is referenced by id.
+model NewsletterRecipientEvent {
+  id          BigInt   @id @default(autoincrement())
+  campaignId  String
+  campaign    NewsletterCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  recipientId String
+  recipient   NewsletterRecipient  @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  // SELECTED | EXCLUDED | CLAIMED | HANDED_OFF | ACCEPTED | FAILED | RETRY_SCHEDULED | REQUEUED | RELEASED |
+  // UNKNOWN_OUTCOME | NOT_SENT | RETRIED | RESOLVED_SENT | RESOLVED_NOT_SENT
+  // (RESOLVED_* = administrator decision on an unknown outcome, with actorId + reason; a retry without evidence is RETRIED)
+  type        String
+  fromStatus  String?
+  toStatus    String?
+  attempt     Int?
+  reason      String?
+  providerMessageId String?
+  actorId     String?
+  sourceType  String?
+  createdAt   DateTime @default(now())
+
+  @@index([campaignId, id])
+  @@index([recipientId, id])
+  @@map("newsletter_recipient_events")
+}
+
+// MANUAL BULK E-MAIL source: admin-managed addresses, deliberately separate from `subscribers`. Adding an address
+// is NEVER consent: consentStatus stays NONE until an admin records explicit consent with evidence (note, who, when).
+// Unsubscribe/suppression (keyed by address) always wins over everything stored here.
+model NewsletterManualRecipient {
+  id              String   @id @default(uuid())
+  email           String
+  // lower-cased, trimmed: the duplicate key
+  normalizedEmail String   @unique
+  name            String?
+  notes           String?
+  // free-text provenance label, e.g. "trade show 2026"
+  sourceLabel     String?
+  consentStatus   MarketingConsentStatus @default(NONE)
+  consentAt       DateTime?
+  consentNote     String?
+  consentRecordedById String?
+  withdrawnAt     DateTime?
+  createdById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+
+  @@index([createdAt])
+  @@index([consentStatus])
+  @@map("newsletter_manual_recipients")
+}
+
+// ============================================================================
+// Analytics
+// ============================================================================
+
+model PageViewEvent {
+  id        String   @id @default(uuid())
+  path      String
+  sessionId String
+  referrer  String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([path, createdAt])
+  @@index([createdAt])
+  @@map("page_view_events")
+}
+
+// ============================================================================
+// MINI PHASE 14A - Product analytics events (first-party, additive)
+// ============================================================================
+
+enum ProductEventType {
+  // a product detail page was viewed
+  VIEW
+  // a product card/link was clicked from a listing (counted separately from VIEW; never add the two together)
+  CLICK
+  // an add-to-cart action
+  ADD_TO_CART
+}
+
+// One row per recorded event. No customer data of any kind: no user id, e-mail, phone, IP or user agent. sessionId is a
+// random browser-generated token, only used to de-duplicate, and is never returned by any API.
+// dedupeKey is UNIQUE: sha256(type | session | product | variation | time bucket), so a double fire (React strict mode,
+// beacon retry, refresh, double click) inside one window can only ever insert once, atomically (ON CONFLICT DO NOTHING).
+model ProductAnalyticsEvent {
+  id                 String           @id @default(uuid())
+  productId          String
+  product            Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  // the variation the event refers to, when it refers to one (NULL for product-level events). The service verifies it belongs to productId.
+  productVariationId String?
+  productVariation   ProductVariation? @relation(fields: [productVariationId], references: [id], onDelete: SetNull)
+  eventType          ProductEventType
+  sessionId          String           @db.VarChar(128)
+  dedupeKey          String           @unique @db.VarChar(64)
+  createdAt          DateTime         @default(now())
+
+  @@index([productId, eventType, createdAt])
+  // PostgreSQL truncates the historical migration's longer explicit name at 63 bytes.
+  @@index([productVariationId, eventType, createdAt], map: "product_analytics_events_productVariationId_eventType_createdAt")
+  @@index([createdAt])
+  @@map("product_analytics_events")
+}
+
+// ============================================================================
+// PHASE 04 - First-party visitor tracking (additive; nothing here touches an existing table)
+// ============================================================================
+// Privacy: no IP address, no raw user agent, no full URL / query string, no form content is stored. visitorKey / sessionKey are
+// random browser-generated tokens. `userId` is the internal customer id of a logged-in visitor (never e-mail / name / phone) and is
+// deliberately NOT a foreign key, so this feature adds no relation to User.
+
+model AnalyticsVisitor {
+  id           String   @id @default(uuid())
+  visitorKey   String   @unique @db.VarChar(64)
+  firstSeenAt  DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
+  sessionCount Int      @default(0)
+
+  sessions AnalyticsSession[]
+
+  @@index([lastSeenAt])
+  @@map("analytics_visitors")
+}
+
+model AnalyticsSession {
+  id             String           @id @default(uuid())
+  sessionKey     String           @unique @db.VarChar(64)
+  visitorId      String
+  visitor        AnalyticsVisitor @relation(fields: [visitorId], references: [id], onDelete: Cascade)
+  userId         String?
+  startedAt      DateTime         @default(now())
+  lastActivityAt DateTime         @default(now())
+  endedAt        DateTime?
+  durationSeconds Int             @default(0)
+  pageViewCount  Int              @default(0)
+  eventCount     Int              @default(0)
+  isNewVisitor   Boolean          @default(true)
+  landingPath    String?          @db.VarChar(512)
+  exitPath       String?          @db.VarChar(512)
+  referrerUrl    String?          @db.VarChar(512)
+  referrerDomain String?          @db.VarChar(255)
+  // direct | organic | referral | campaign
+  channel        String           @db.VarChar(16)
+  utmSource      String?          @db.VarChar(100)
+  utmMedium      String?          @db.VarChar(100)
+  utmCampaign    String?          @db.VarChar(100)
+  utmTerm        String?          @db.VarChar(100)
+  utmContent     String?          @db.VarChar(100)
+  // desktop | tablet | mobile
+  deviceType     String           @db.VarChar(16)
+  browser        String           @db.VarChar(32)
+  os             String           @db.VarChar(32)
+  screenWidth    Int?
+  screenHeight   Int?
+  language       String?          @db.VarChar(35)
+  timezone       String?          @db.VarChar(64)
+  // ISO-3166 alpha-2, only from a CDN country header when the operator enabled it; never derived from an IP here
+  country        String?          @db.VarChar(2)
+  // granted | not_required
+  consentBasis   String           @db.VarChar(16)
+
+  pageViews AnalyticsPageView[]
+  events    AnalyticsEvent[]
+  attributedOrders Order[] @relation("AnalyticsAttributedOrders")
+
+  @@index([startedAt])
+  @@index([endedAt])
+  @@index([visitorId, startedAt])
+  @@index([channel, startedAt])
+  @@index([referrerDomain, startedAt])
+  @@index([utmCampaign, startedAt])
+  @@index([landingPath, startedAt])
+  @@index([userId])
+  @@map("analytics_sessions")
+}
+
+model AnalyticsPageView {
+  id           String           @id @default(uuid())
+  sessionId    String
+  session      AnalyticsSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  // random per page view id made by the browser: UNIQUE per session, so refresh / retry / double fire inserts once
+  clientViewId String           @db.VarChar(64)
+  sequence     Int
+  path         String           @db.VarChar(512)
+  url          String           @db.VarChar(1024)
+  title        String?          @db.VarChar(300)
+  referrerPath String?          @db.VarChar(512)
+  viewedAt     DateTime         @default(now())
+  // active (tab visible) milliseconds, only ever increases, capped at 30 minutes
+  durationMs   Int              @default(0)
+
+  @@unique([sessionId, clientViewId])
+  @@index([sessionId, sequence])
+  @@index([path, viewedAt])
+  @@index([viewedAt])
+  @@map("analytics_page_views")
+}
+
+model AnalyticsEvent {
+  id            String           @id @default(uuid())
+  sessionId     String
+  session       AnalyticsSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  clientEventId String           @db.VarChar(64)
+  // see EVENT_TYPES in visitor-tracking.policy.ts (a string, not an enum, so a new type needs no migration)
+  type          String           @db.VarChar(32)
+  path          String?          @db.VarChar(512)
+  // allow-listed, validated properties only (EVENT_SCHEMAS)
+  properties    Json?
+  occurredAt    DateTime         @default(now())
+
+  @@unique([sessionId, clientEventId])
+  @@index([type, occurredAt])
+  @@index([sessionId, occurredAt])
+  @@index([occurredAt])
+  @@map("analytics_events")
+}
+
+model DailySalesRollup {
+  id           String   @id @default(uuid())
+  date         DateTime @unique @db.Date
+  totalOrders  Int      @default(0)
+  totalRevenue Decimal  @default(0) @db.Decimal(14, 2)
+
+  @@map("daily_sales_rollups")
+}
+
+// ============================================================================
+// REVIEWS & WISHLIST (Prompt 5–6)
+// ============================================================================
+
+// A customer review of a product. Only a logged-in customer with a COMPLETED
+// (delivered) order that contains the product may create one — enforced
+// server-side in ReviewsService, never trusted from the client. One review per
+// (customer, product): the unique index is the final guard against duplicate
+// submissions/races. `orderId` records the completed order that verified the
+// purchase (SetNull so deleting an order never deletes the review).
+// `isVisible` is moderation: hidden reviews are excluded from the public list
+// and the rating summary.
+model Review {
+  id           String  @id @default(uuid())
+  productId    String
+  product      Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  customerId   String
+  customer     User    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderId      String?
+  order        Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  rating       Int
+  title        String?
+  comment      String?
+  // Public display name captured at write time ("Rahim K.") so the public API
+  // never exposes the full account name and survives later profile edits.
+  reviewerName String
+  isVisible    Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  images ReviewImage[]
+
+  @@unique([customerId, productId])
+  @@index([productId, isVisible, createdAt])
+  @@index([customerId, createdAt])
+  @@map("reviews")
+}
+
+// Customer wishlist (server-persisted, one row per customer+product).
+model WishlistItem {
+  id         String   @id @default(uuid())
+  customerId String
+  customer   User     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([customerId, productId])
+  @@index([customerId, createdAt])
+  @@index([productId])
+  @@map("wishlist_items")
+}
+
+
+// ACCOUNTING (Phase 3) — the only new financial table. Never hard-deleted:
+// a wrong entry is VOIDED (kept, excluded from totals). See docs/ACCOUNTING_DESIGN.md.
+enum ExpenseStatus {
+  ACTIVE
+  VOIDED
+}
+
+model Expense {
+  id          String        @id @default(uuid())
+  amount      Decimal       @db.Decimal(12, 2)
+  // Business day entered by the admin (Asia/Dhaka calendar date, no time part).
+  expenseDate DateTime      @db.Date
+  category    String        @db.VarChar(40)
+  method      String        @db.VarChar(20)
+  description String        @db.VarChar(500)
+  reference   String?       @db.VarChar(100)
+  status      ExpenseStatus @default(ACTIVE)
+  // Optimistic-concurrency counter, bumped on every edit.
+  version     Int           @default(1)
+
+  // Retry key for create (unique): a double submit cannot record two expenses.
+  idempotencyKey String? @unique @db.VarChar(100)
+
+  createdById String?
+  createdBy   User?   @relation("ExpenseCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  voidedAt    DateTime?
+  voidedById  String?
+  voidedBy    User?     @relation("ExpenseVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull)
+  voidReason  String?   @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([expenseDate, status])
+  @@index([category])
+  @@map("expenses")
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Customer Questions & Answers about a product OR a category (exactly one target).
+// Public pages show only APPROVED questions that have an answer.
+// ─────────────────────────────────────────────────────────────────────────────
+enum QuestionStatus {
+  PENDING
+  APPROVED
+  HIDDEN
+}
+
+// WHO wrote the entry. ADMIN_FAQ = published by the Bikubuy team through the admin "Add FAQ" action;
+// CUSTOMER = submitted by a shopper (answered later by the team). Set by the SERVER only, never taken
+// from a request body, so a customer can not pass a question off as an official FAQ.
+enum QuestionSource {
+  ADMIN_FAQ
+  CUSTOMER
+}
+
+model Question {
+  id         String  @id @default(uuid())
+  productId  String?
+  product    Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  question   String
+  answer     String?
+  // Public display name of the asker; the e-mail is private (admin only).
+  askerName  String
+  askerEmail String?
+
+  status       QuestionStatus @default(PENDING)
+  answeredAt   DateTime?
+  answeredById String?
+
+  source       QuestionSource @default(CUSTOMER)
+  // The signed-in customer who asked (null for a guest or an admin FAQ). Never exposed publicly.
+  askerUserId  String?
+  asker        User?          @relation("QuestionAsker", fields: [askerUserId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@index([productId, status, createdAt])
+  @@index([categoryId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([productId, source, status, createdAt])
+  @@index([askerUserId])
+  @@map("questions")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Customer photos attached to a review. Only APPROVED images are public.
+// ─────────────────────────────────────────────────────────────────────────────
+enum ReviewImageStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ReviewImage {
+  id       String @id @default(uuid())
+  reviewId String
+  review   Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  publicId String
+  url      String
+  width    Int?
+  height   Int?
+  bytes    Int?
+
+  status    ReviewImageStatus @default(PENDING)
+  createdAt DateTime @default(now())
+
+  @@index([reviewId, status])
+  @@index([status, createdAt])
+  @@map("review_images")
+}
+
+
+enum FailedDeliveryStatus {
+  PENDING
+  RECEIVED
+}
+
+// Single-row counter behind sequential public order numbers (prefix + zero-padded number). Incremented
+// inside the order-creation transaction (row lock), so concurrent orders can never share a number and
+// a rolled-back order does not burn one. Works without Redis.
+model OrderNumberCounter {
+  id        Int      @id
+  nextValue BigInt   @default(1)
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@map("order_number_counters")
+}
+
+
+// History of database backups taken by BackupService (daily / weekly / manual).
+enum BackupKind {
+  DAILY
+  WEEKLY
+  MANUAL
+}
+
+enum BackupStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+}
+
+model BackupRecord {
+  id         String       @id @default(uuid())
+  kind       BackupKind
+  status     BackupStatus @default(RUNNING)
+  fileName   String?
+  sizeBytes  BigInt?
+  sha256     String?
+  // true once `pg_restore --list` could read the whole archive (it is a valid, restorable dump)
+  verified   Boolean      @default(false)
+  error      String?
+  startedAt  DateTime     @default(now())
+  finishedAt DateTime?
+  // set when retention removed the file (the history row is kept)
+  deletedAt  DateTime?
+
+  @@index([kind, status, startedAt])
+  @@map("backup_records")
+}
+
+
+// Independent order-number sequence per shop (see orders/numbering/order-number.db.ts). The legacy global
+// counter (order_number_counters, id = 1) is untouched and still numbers shop-less orders.
+model OrderNumberSequence {
+  id        String   @id @default(uuid())
+  scopeKey  String   @unique // the shop id
+  storeId   String?  @unique
+  store     Store?   @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  prefix    String   @unique
+  separator String   @default("-")
+  padding   Int      @default(6)
+  nextValue BigInt   @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt @default(now())
+
+  @@map("order_number_sequences")
+}
+
+// REDIS-INDEPENDENT V1: durable background jobs (order e-mails, campaign reminders). Claimed with FOR UPDATE SKIP LOCKED
+// by src/jobs/jobs.service.ts, so several app instances never run the same job. Also see the partial unique index on
+// "dedupeKey" (status PENDING/RUNNING) which exists only in the migration SQL.
+model BackgroundJob {
+  id          String    @id @default(uuid())
+  queue       String
+  name        String
+  payload     Json
+  status      String    @default("PENDING")
+  dedupeKey   String?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  backoffMs   Int       @default(5000)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  claimToken  String?
+  lastError   String?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  @@index([status, runAt])
+  @@index([queue, status])
+  @@map("background_jobs")
+}
+
+// Shared (cross-instance) counters for the STRICT rate limits (login, sign-up, unsubscribe, order submit ...).
+model RateLimitCounter {
+  key          String    @id
+  hits         Int       @default(0)
+  expiresAt    DateTime
+  blockedUntil DateTime?
+
+  @@index([expiresAt])
+  @@map("rate_limit_counters")
+}
+
+// Cross-backend idempotency ledger for background jobs (BullMQ <-> PostgreSQL queue), see src/jobs/jobs.service.ts.
+model JobCompletion {
+  key         String   @id
+  completedAt DateTime @default(now())
+
+  @@index([completedAt])
+  @@map("job_completions")
+}
+
+// Google login: the Google `sub` (stable account id, never the e-mail) is the identity key. Created only by
+// src/modules/auth/google; a user without a row simply has no Google login.
+model GoogleIdentity {
+  googleSub   String    @id
+  userId      String    @unique
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email       String
+  createdAt   DateTime  @default(now())
+  lastLoginAt DateTime?
+
+  @@map("google_identities")
+}
+
+// ============================================================================
+// Third-party bulk order import (generic infrastructure; source adapters live in code)
+// ============================================================================
+
+enum OrderImportBatchStatus {
+  PREVIEWED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  CANCELLED
+}
+
+enum OrderImportRowStatus {
+  VALID
+  INVALID
+  DUPLICATE
+  IMPORTED
+  FAILED
+}
+
+model OrderImportBatch {
+  id            String                 @id @default(uuid())
+  source        String                 @db.VarChar(60)
+  adapter       String                 @db.VarChar(60)
+  fileName      String                 @db.VarChar(255)
+  fileHash      String                 @db.VarChar(64)
+  fileSize      Int
+  status        OrderImportBatchStatus @default(PREVIEWED)
+  totalRows     Int                    @default(0)
+  validRows     Int                    @default(0)
+  invalidRows   Int                    @default(0)
+  duplicateRows Int                    @default(0)
+  importedRows  Int                    @default(0)
+  failedRows    Int                    @default(0)
+  // Lease that stops two requests from processing the same batch at once.
+  lockedAt      DateTime?
+  createdById   String?
+  createdBy     User?                  @relation("OrderImportBatchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  confirmedAt   DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  rows OrderImportRow[]
+
+  @@index([createdAt])
+  @@index([source, fileHash])
+  @@map("order_import_batches")
+}
+
+model OrderImportRow {
+  id              String               @id @default(uuid())
+  batchId         String
+  batch           OrderImportBatch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  rowNumber       Int
+  externalOrderId String?              @db.VarChar(120)
+  status          OrderImportRowStatus
+  // Safe, human-readable reasons (never stack traces / SQL / secrets).
+  errors          Json?
+  // The source row exactly as uploaded (audit trail) and the adapter's normalised result.
+  raw             Json
+  normalized      Json?
+  // Plain column (no FK): the order keeps its own traceability columns and survives independently.
+  orderId         String?
+  attempts        Int                  @default(0)
+  processedAt     DateTime?
+  // Retention: set when `raw` / `normalized` were scrubbed (completed batches after 90 days, unconfirmed / discarded
+  // previews after 30). Row status, number, external order id, error summary and order link are always kept.
+  payloadScrubbedAt DateTime?
+  createdAt       DateTime             @default(now())
+
+  @@unique([batchId, rowNumber])
+  @@index([batchId, status])
+  @@index([orderId])
+  @@map("order_import_rows")
+}
+
+// PHASE 11B — PRODUCT CSV BULK IMPORT (preview -> confirm -> retry). One row = one PRODUCT (all CSV lines that share
+// a parent SKU). Additive tables only; products / variations / inventory / ledger are written through ProductsService.
+enum ProductImportBatchStatus {
+  PREVIEWED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  CANCELLED
+}
+
+enum ProductImportRowStatus {
+  VALID
+  INVALID
+  PROCESSING
+  CREATED
+  UPDATED
+  SKIPPED
+  FAILED
+}
+
+// PHASE 12B - newsletter SUBSCRIBER CSV import batch (preview -> confirm / retry). `rows` holds the cleaned, planned rows
+// (email as typed, normalised values, CREATE/UPDATE/SKIP decision, messages, outcome). Name / phone are removed from
+// rows that finished. `status`: PREVIEWED | PROCESSING | COMPLETED | COMPLETED_WITH_ERRORS | DISCARDED (a string, not
+// an enum, so a new state never needs a migration). Consent is never stored here or written by the import.
+model SubscriberImportBatch {
+  id            String    @id @default(uuid())
+  fileName      String    @db.VarChar(255)
+  fileHash      String    @db.VarChar(64)
+  fileSize      Int
+  status        String    @default("PREVIEWED") @db.VarChar(30)
+  totalRows     Int       @default(0)
+  validRows     Int       @default(0)
+  invalidRows   Int       @default(0)
+  createdRows   Int       @default(0)
+  updatedRows   Int       @default(0)
+  unchangedRows Int       @default(0)
+  failedRows    Int       @default(0)
+  warnings      Json?
+  // { preview: {...counters}, result?: {...counters} }
+  summary       Json?
+  rows          Json      @default("[]")
+  // Lease token of the request that is processing the batch (the heartbeat is updatedAt).
+  lockedAt      DateTime?
+  // Plain id, no FK: the batch history outlives the admin account.
+  createdById   String?
+  confirmedAt   DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([createdAt])
+  @@index([fileHash])
+  @@map("subscriber_import_batches")
+}
+
+model ProductImportBatch {
+  id            String                   @id @default(uuid())
+  fileName      String                   @db.VarChar(255)
+  fileHash      String                   @db.VarChar(64)
+  fileSize      Int
+  status        ProductImportBatchStatus @default(PREVIEWED)
+  totalLines    Int                      @default(0)
+  totalProducts Int                      @default(0)
+  validRows     Int                      @default(0)
+  invalidRows   Int                      @default(0)
+  createdRows   Int                      @default(0)
+  updatedRows   Int                      @default(0)
+  skippedRows   Int                      @default(0)
+  failedRows    Int                      @default(0)
+  warnings      Json?
+  // PHASE 12A: preview/result counters (new/existing products and variations, SKU warnings).
+  summary       Json?
+  // Lease that stops two requests from processing the same batch at once.
+  lockedAt      DateTime?
+  createdById   String?
+  createdBy     User?                    @relation("ProductImportBatchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  confirmedAt   DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+
+  rows ProductImportRow[]
+
+  @@index([createdAt])
+  @@index([fileHash])
+  @@map("product_import_batches")
+}
+
+model ProductImportRow {
+  id          String                 @id @default(uuid())
+  batchId     String
+  batch       ProductImportBatch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  groupIndex  Int
+  // CSV line numbers (as shown in a spreadsheet; header = line 1) that make up this product.
+  lines       Json
+  productSku  String?                @db.VarChar(255)
+  productName String?                @db.VarChar(255)
+  // CREATE | UPDATE (what the preview decided; re-checked at confirm / retry)
+  action      String?                @db.VarChar(10)
+  status      ProductImportRowStatus
+  errors      Json?
+  // The uploaded CSV lines of this product, exactly as uploaded (needed for retry + failed-rows download).
+  raw         Json
+  // Plain column (no FK): the product survives independently of import history.
+  productId   String?
+  attempts    Int                    @default(0)
+  // PHASE 12A: variation counters of this product (new / updated / unchanged), summed into the batch summary.
+  stats       Json?
+  processedAt DateTime?
+  createdAt   DateTime               @default(now())
+
+  @@unique([batchId, groupIndex])
+  @@index([batchId, status])
+  @@index([productId])
+  @@map("product_import_rows")
+}
+
+
+// PHASE 11CA - append-only order history. The existing audit log (AuditLog, module "orders") stays as it is; this is
+// the typed, indexed, per-order timeline the order screens and the import module will write to. Rows are only ever
+// INSERTED. orderId is deliberately NOT a foreign key: a permanently deleted order keeps its history (same rule as
+// AuditLog.entityId), and orderNumberSnapshot says which order it was.
+model OrderEvent {
+  id                  String   @id @default(uuid())
+  orderId             String
+  orderNumberSnapshot String?  @db.VarChar(60)
+  // ORDER_EVENT_TYPES in orders/order-foundation.util.ts (a string, not an enum, so a new event type never needs a
+  // migration).
+  type                String   @db.VarChar(40)
+  fromStatus          OrderStatus?
+  toStatus            OrderStatus?
+  fromPaymentStatus   PaymentStatus?
+  toPaymentStatus     PaymentStatus?
+  // ADMIN | CUSTOMER | SYSTEM | IMPORT
+  actorType           String   @db.VarChar(20)
+  actorId             String?
+  actor               User?    @relation("OrderEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+  channel             OrderCreationChannel?
+  note                String?  @db.VarChar(500)
+  metadata            Json?
+  // Optional replay guard: the same key can be recorded at most once (e.g. "import:<rowId>:created").
+  dedupeKey           String?  @unique @db.VarChar(120)
+  createdAt           DateTime @default(now())
+
+  @@index([orderId, createdAt])
+  @@index([type, createdAt])
+  @@index([actorId])
+  @@map("order_events")
+}
+
+// ============================================================================
+// PHASE 11EF - CSV BULK ORDER MANAGEMENT (additive; new tables and enums only, nothing existing is altered)
+// One batch = one uploaded CSV (one CSV row per product item). Rows are grouped into ORDERS (one OrderBulkOrder per order
+// identity) and every order is previewed, validated and executed on its own. createdById is a plain column (no FK) so the
+// record of who ran a batch survives user removal and the User model is untouched.
+// ============================================================================
+
+enum OrderBulkBatchStatus {
+  PREVIEWED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  CANCELLED
+}
+
+enum OrderBulkOrderStatus {
+  VALID
+  INVALID
+  UNCHANGED
+  PROCESSING
+  CREATED
+  UPDATED
+  DELETED
+  PARTIAL
+  FAILED
+}
+
+model OrderBulkBatch {
+  id             String               @id @default(uuid())
+  fileName       String               @db.VarChar(255)
+  fileHash       String               @db.VarChar(64)
+  fileSize       Int
+  status         OrderBulkBatchStatus @default(PREVIEWED)
+  // Bumped by every correction / revalidation: an editor holding an older copy of the preview is refused (409).
+  revision       Int                  @default(1)
+  totalRows      Int                  @default(0)
+  totalOrders    Int                  @default(0)
+  createOps      Int                  @default(0)
+  updateOps      Int                  @default(0)
+  deleteOps      Int                  @default(0)
+  validOrders    Int                  @default(0)
+  invalidOrders  Int                  @default(0)
+  unchangedOrders Int                 @default(0)
+  createdOrders  Int                  @default(0)
+  updatedOrders  Int                  @default(0)
+  deletedOrders  Int                  @default(0)
+  partialOrders  Int                  @default(0)
+  failedOrders   Int                  @default(0)
+  warnings       Json?
+  // Lease: stops two requests from executing the same batch at once.
+  lockedAt       DateTime?
+  createdById    String?
+  confirmedAt    DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  rows   OrderBulkRow[]
+  orders OrderBulkOrder[]
+
+  @@index([createdAt])
+  @@index([fileHash])
+  @@map("order_bulk_batches")
+}
+
+// One uploaded CSV row, exactly as typed (header -> text). rowNumber is the 1-based position in the file as a
+// spreadsheet shows it (header = row 1, blank lines counted). `cells` is {} once the payload was scrubbed.
+model OrderBulkRow {
+  id         String         @id @default(uuid())
+  batchId    String
+  batch      OrderBulkBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  rowNumber  Int
+  groupIndex Int
+  cells      Json
+
+  @@unique([batchId, rowNumber])
+  @@index([batchId, groupIndex])
+  @@map("order_bulk_rows")
+}
+
+// One ORDER of the batch (all CSV rows that share an order identity). `errors` is a list of
+// { row, field, message }: every problem names the CSV row, the column and a plain reason.
+model OrderBulkOrder {
+  id                String               @id @default(uuid())
+  batchId           String
+  batch             OrderBulkBatch       @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  groupIndex        Int
+  operation         String?              @db.VarChar(10)
+  platformName      String?              @db.VarChar(60)
+  platformOrderId   String?              @db.VarChar(120)
+  orderNumber       String?              @db.VarChar(120)
+  rowNumbers        Int[]
+  status            OrderBulkOrderStatus
+  errors            Json?
+  warnings          Json?
+  // Preview data that holds no customer details: item count, total, the fields an UPDATE would change (before / after).
+  summary           Json?
+  changes           Json?
+  // Plain column (no FK): the order keeps its own traceability and survives independently.
+  orderId           String?
+  attempts          Int                  @default(0)
+  processedAt       DateTime?
+  payloadScrubbedAt DateTime?
+
+  @@unique([batchId, groupIndex])
+  @@index([batchId, status])
+  @@index([orderId])
+  @@map("order_bulk_orders")
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// PHASE 11EH — ORDER OFFLOADING (archive index). Additive. order ids are plain columns on purpose (no foreign key):
+// the index must survive whatever happens to the order rows.
+// ---------------------------------------------------------------------------------------------------------------
+enum OrderOffloadPackageStatus {
+  BUILDING
+  FAILED
+  EXPORTED
+  PARTIALLY_OFFLOADED
+  OFFLOADED
+  PARTIALLY_RESTORED
+  RESTORED
+}
+
+enum OrderOffloadEntryStatus {
+  PACKAGED
+  OFFLOADED
+  RESTORED
+  SKIPPED
+}
+
+enum OrderOffloadTrigger {
+  MANUAL
+  AUTO
+}
+
+enum OrderOffloadRunKind {
+  EXPORT
+  OFFLOAD
+  RESTORE
+  AUTO
+}
+
+enum OrderOffloadRunStatus {
+  SUCCESS
+  PARTIAL
+  FAILED
+  NOOP
+}
+
+model OrderOffloadPackage {
+  id           String                    @id @default(uuid())
+  code         String                    @unique @db.VarChar(24)
+  status       OrderOffloadPackageStatus @default(BUILDING)
+  trigger      OrderOffloadTrigger
+  storageKey   String?                   @db.VarChar(120)
+  sizeBytes    BigInt?
+  sha256       String?                   @db.VarChar(64)
+  orderCount   Int                       @default(0)
+  itemCount    Int                       @default(0)
+  paymentCount Int                       @default(0)
+  eventCount   Int                       @default(0)
+  dateFrom     DateTime?
+  dateTo       DateTime?
+  createdById  String?
+  error        String?                   @db.VarChar(500)
+  createdAt    DateTime                  @default(now())
+  finishedAt   DateTime?
+  verifiedAt   DateTime?
+  offloadedAt  DateTime?
+
+  entries OrderOffloadEntry[]
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@map("order_offload_packages")
+}
+
+model OrderOffloadEntry {
+  id             String                  @id @default(uuid())
+  packageId      String
+  orderId        String
+  orderNumber    String                  @db.VarChar(120)
+  status         OrderOffloadEntryStatus @default(PACKAGED)
+  coreSha256     String                  @db.VarChar(64)
+  itemCount      Int                     @default(0)
+  total          Decimal                 @db.Decimal(12, 2)
+  orderStatus    String                  @db.VarChar(30)
+  platformKey    String?                 @db.VarChar(60)
+  orderCreatedAt DateTime
+  offloadedAt    DateTime?
+  restoredAt     DateTime?
+  restoredById   String?
+  note           String?                 @db.VarChar(1000)
+
+  package OrderOffloadPackage @relation(fields: [packageId], references: [id], onDelete: Restrict)
+
+  @@unique([packageId, orderId])
+  @@index([orderId])
+  @@index([orderNumber])
+  @@index([packageId, status])
+  @@map("order_offload_entries")
+}
+
+model OrderOffloadRun {
+  id         String                @id @default(uuid())
+  kind       OrderOffloadRunKind
+  trigger    OrderOffloadTrigger
+  actorId    String?
+  packageId  String?
+  status     OrderOffloadRunStatus
+  requested  Int                   @default(0)
+  succeeded  Int                   @default(0)
+  skipped    Int                   @default(0)
+  failed     Int                   @default(0)
+  result     Json?
+  startedAt  DateTime
+  finishedAt DateTime              @default(now())
+
+  @@index([finishedAt])
+  @@index([packageId])
+  @@map("order_offload_runs")
+}
