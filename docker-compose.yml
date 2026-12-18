@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ecommerce_backend
+    container_name: cartstacks_backend
     restart: unless-stopped
     ports:
       - "4000:4000"
@@ -27,7 +27,7 @@ services:
 
   postgres:
     image: postgres:16-alpine
-    container_name: ecommerce_postgres
+    container_name: cartstacks_postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
@@ -49,7 +49,7 @@ services:
   # The application must gracefully handle temporary Redis outages.
   redis:
     image: redis:7-alpine
-    container_name: ecommerce_redis
+    container_name: cartstacks_redis
     restart: unless-stopped
     ports:
       - "127.0.0.1:6379:6379"

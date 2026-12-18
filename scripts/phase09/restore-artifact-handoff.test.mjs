@@ -15,11 +15,11 @@ const manifest = { id: HANDOFF.id, status: 'COMPLETED', complete: true, sizeByte
 
 function topology() {
   const network = 'bikubuy-backup-verification_restore-net';
-  const source = { Name: '/ecommerce_backend', Config: { Env: ['BACKUP_DIR=/var/backups/bikubuy'] }, Mounts: [{ Type: 'volume', Name: 'backend-codex_backups', Destination: '/var/backups/bikubuy' }] };
+  const source = { Name: '/cartstacks_backend', Config: { Env: ['BACKUP_DIR=/var/backups/bikubuy'] }, Mounts: [{ Type: 'volume', Name: 'backend-codex_backups', Destination: '/var/backups/bikubuy' }] };
   const target = { Name: '/bikubuy_backup_verify_api', State: { Running: true }, Config: { Labels: { 'com.docker.compose.project': HANDOFF.targetProject }, Env: ['DB_BACKUP_DIR=/backup-artifacts', 'RESTORE_TEST_MARKER=bikubuy-disposable-restore-env-v1', 'RESTORE_TEST_ADMIN_URL=postgresql://restore_admin:secret@verification-restore-pg:5432/postgres', 'RESTORE_TEST_ALLOWED_TARGETS=verification-restore-pg:5432', 'DATABASE_URL=postgresql://source:secret@verification-source-pg:5432/bikubuy_verification_source'] }, Mounts: [{ Type: 'volume', Name: 'verification_backup_artifacts', Destination: '/backup-artifacts', RW: true }], NetworkSettings: { Networks: { [network]: { Aliases: ['api'] } } } };
   const restore = { Name: '/bikubuy_backup_verify_restore_pg', State: { Running: true, Health: { Status: 'healthy' } }, Config: { Image: 'postgres:16-alpine', Labels: { 'com.docker.compose.project': HANDOFF.targetProject, 'com.docker.compose.service': 'verification-restore-pg', 'com.bikubuy.disposable': 'true', 'com.bikubuy.purpose': 'phase-09-harness-owned-restore-target', 'com.bikubuy.restore-marker': 'bikubuy-disposable-restore-env-v1' } }, HostConfig: { Tmpfs: { '/var/lib/postgresql/data': '' } }, Mounts: [{ Type: 'bind', Source: '/repo/docker/restore-test/10-disposable-marker.sql', Destination: '/docker-entrypoint-initdb.d/10-disposable-marker.sql', Mode: 'ro', RW: false }], NetworkSettings: { Networks: { [network]: { Aliases: ['verification-restore-pg'] } }, Ports: { '5432/tcp': [{ HostIp: '127.0.0.1', HostPort: '45432' }] } } };
   const sourcePg = { Name: '/bikubuy_backup_verify_source_pg', State: { Running: true }, Config: { Image: 'postgres:16-alpine', Labels: { 'com.docker.compose.project': HANDOFF.targetProject, 'com.bikubuy.disposable': 'true', 'com.bikubuy.purpose': 'phase-09-backup-verification-source' } }, NetworkSettings: { Networks: { 'bikubuy-backup-verification_source-net': { Aliases: ['verification-source-pg'] } } } };
-  const protectedPg = { Name: '/ecommerce_postgres', NetworkSettings: { Networks: { ecommerce_default: {} } } };
+  const protectedPg = { Name: '/cartstacks_postgres', NetworkSettings: { Networks: { cartstacks_default: {} } } };
   return { source, target, restore, sourcePg, protectedPg };
 }
 
@@ -27,7 +27,7 @@ test('artifact resolution derives only the approved id path and rejects arbitrar
   const paths = artifactPaths('/var/backups/bikubuy/db-backup');
   assert.equal(paths.dump, '/var/backups/bikubuy/db-backup/2026/12/DBB-20261210-AC52C5/database.dump');
   assert.equal(paths.job, '/var/backups/bikubuy/db-backup/.jobs/DBB-20261210-AC52C5.json');
-  assert.throws(() => artifactPaths('/tmp', '../ecommerce.dump'));
+  assert.throws(() => artifactPaths('/tmp', '../cartstacks.dump'));
   assert.throws(() => artifactPaths('/tmp/../protected'));
   assert.equal(backupRootFromEnv({ BACKUP_DIR: '/var/backups/bikubuy' }), '/var/backups/bikubuy/db-backup');
 });

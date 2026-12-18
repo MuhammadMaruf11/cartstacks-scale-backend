@@ -13,7 +13,7 @@ export const HANDOFF = Object.freeze({
   id: 'DBB-20261210-AC52C5',
   bytes: 496518,
   sha256: '596da71458e13c0711058f4b97aaf03bfd2fe29191fd727527b6b87e4f79d6e4',
-  sourceContainer: 'ecommerce_backend',
+  sourceContainer: 'cartstacks_backend',
   targetContainer: 'bikubuy_backup_verify_api',
   targetProject: 'bikubuy-backup-verification',
   context: 'desktop-linux',
