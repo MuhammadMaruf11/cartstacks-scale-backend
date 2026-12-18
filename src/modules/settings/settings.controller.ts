@@ -15,6 +15,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Role } from '@prisma/client';
 import { getSeller } from '../../config/seller.config';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('Settings')
 @Controller('settings')
@@ -24,8 +25,8 @@ export class SettingsController {
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   @ApiBearerAuth()
   @Post()
-  upsert(@Body() dto: UpsertSettingDto) {
-    return this.service.upsert(dto);
+  upsert(@Body() dto: UpsertSettingDto, @CurrentUser('role') role: string) {
+    return this.service.upsert(dto, role);
   }
 
   // Safe for the public storefront — only ever serves the small allowlist of
@@ -65,14 +66,14 @@ export class SettingsController {
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   @ApiBearerAuth()
   @Patch(':key')
-  update(@Param('key') key: string, @Body() dto: UpdateSettingDto) {
-    return this.service.update(key, dto);
+  update(@Param('key') key: string, @Body() dto: UpdateSettingDto, @CurrentUser('role') role: string) {
+    return this.service.update(key, dto, role);
   }
 
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   @ApiBearerAuth()
   @Delete(':key')
-  remove(@Param('key') key: string) {
-    return this.service.remove(key);
+  remove(@Param('key') key: string, @CurrentUser('role') role: string) {
+    return this.service.remove(key, role);
   }
 }

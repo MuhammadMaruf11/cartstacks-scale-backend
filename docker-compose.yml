@@ -1,30 +1,5 @@
-services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: cartstacks_backend
-    restart: unless-stopped
-    ports:
-      - "4000:4000"
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: ${COMPOSE_DATABASE_URL:?Set COMPOSE_DATABASE_URL in .env to the Compose PostgreSQL URL}
-      REDIS_URL: "redis://redis:6379"
-      # The container has no Docker CLI/socket: use the bundled PostgreSQL client tools, not docker-exec (overrides .env).
-      BACKUP_PG_MODE: "local"
-      BACKUP_DIR: "/var/backups/bikubuy"
-    volumes:
-      - backups:/var/backups/bikubuy
-    depends_on:
-      postgres:
-        condition: service_healthy
-      backup-volume-init:
-        condition: service_completed_successfully
-    networks:
-      - app-network
 
+services:
   postgres:
     image: postgres:16-alpine
     container_name: cartstacks_postgres
@@ -45,8 +20,6 @@ services:
     networks:
       - app-network
 
-  # Redis is part of the primary application infrastructure.
-  # The application must gracefully handle temporary Redis outages.
   redis:
     image: redis:7-alpine
     container_name: cartstacks_redis
@@ -63,12 +36,14 @@ services:
     networks:
       - app-network
 
-  # Repairs ownership of the existing named volume before the non-root API starts; does not remove or recreate its data.
   backup-volume-init:
     image: alpine:3.24
     user: "0:0"
     restart: "no"
-    command: ["sh", "-ec", "mkdir -p /data && chown -R 1000:1000 /data && chmod 0750 /data"]
+    command:
+      - sh
+      - -ec
+      - mkdir -p /data && chown -R 1000:1000 /data && chmod 0750 /data
     volumes:
       - backups:/data
 
@@ -76,10 +51,11 @@ volumes:
   pgdata:
     external: true
     name: backend_pgdata
+
   redisdata:
     external: true
     name: backend_redisdata
-  # Created automatically by docker compose (not external): holds verified database dumps.
+
   backups:
 
 networks:

@@ -44,6 +44,77 @@ const PUBLIC_SETTING_KEYS = new Set([
   'custom_script',
 ]);
 
+const THEME_COLOR_DEFAULTS = {
+  primaryColor: '#ec4f11', secondaryColor: '#3d265f', tertiaryColor: '#006c49',
+  backgroundPrimaryColor: '#ffffff', backgroundSecondaryColor: '#f8fafc',
+  textPrimaryColor: '#171717', textSecondaryColor: '#475569', textMutedColor: '#64748b',
+  surfaceMutedColor: '#f1f5f9', borderColor: '#e2e8f0', discountColor: '#dc2626',
+  flashSaleColor: '#ea580c', successColor: '#16a34a', warningColor: '#d97706',
+  errorColor: '#dc2626', infoColor: '#0284c7',
+} as const;
+
+const APPEARANCE_DEFAULTS = {
+  fontFamily: 'geist', headingWeight: 700, bodyWeight: 400, baseFontSize: 16, headingScale: 1.15, bodyLineHeight: 1.55,
+  buttonRadius: 10, buttonSize: 'comfortable', buttonHoverBrightness: 0.92, cardBackground: '#ffffff', cardBorderVisible: true,
+  cardRadius: 14, cardShadow: 'subtle', cardImageRatio: 'square', cardContentSpacing: 12, newBadgeColor: '#16a34a',
+  featuredBadgeColor: '#3d265f', badgeRadius: 6, badgeFontWeight: 700, inputBackground: '#ffffff', inputBorder: '#e2e8f0',
+  inputText: '#171717', inputFocus: '#ec4f11', inputPlaceholder: '#64748b', inputRadius: 8, headerBackground: '#ffffff',
+  headerText: '#171717', navBackground: '#ffffff', navActive: '#ec4f11', mobileNavBackground: '#ffffff', mobileNavActive: '#ec4f11',
+  footerBackground: '#f8fafc', footerText: '#475569', contentMaxWidth: 1280, sectionSpacing: 48, productGridGap: 20,
+  cardGap: 16, radiusPreset: 'comfortable', surfacePreset: 'clean', shadowPreset: 'subtle',
+} as const;
+
+const THEME_COLOR_FIELDS = new Set([
+  'primaryColor', 'secondaryColor', 'tertiaryColor', 'backgroundPrimaryColor', 'backgroundSecondaryColor', 'textPrimaryColor',
+  'textSecondaryColor', 'textMutedColor', 'surfaceMutedColor', 'borderColor', 'discountColor', 'flashSaleColor', 'successColor',
+  'warningColor', 'errorColor', 'infoColor', 'cardBackground', 'newBadgeColor', 'featuredBadgeColor', 'inputBackground',
+  'inputBorder', 'inputText', 'inputFocus', 'inputPlaceholder', 'headerBackground', 'headerText', 'navBackground', 'navActive',
+  'mobileNavBackground', 'mobileNavActive', 'footerBackground', 'footerText',
+]);
+const THEME_ENUMS: Record<string, string[]> = {
+  fontFamily: ['geist', 'system'], buttonSize: ['compact', 'comfortable', 'large'], cardShadow: ['none', 'subtle', 'medium', 'strong'],
+  cardImageRatio: ['square', 'portrait', 'landscape', 'natural'], radiusPreset: ['sharp', 'comfortable', 'rounded'],
+  surfacePreset: ['clean', 'outlined', 'soft'], shadowPreset: ['none', 'subtle', 'medium', 'strong'],
+};
+const THEME_RANGES: Record<string, [number, number]> = {
+  headingWeight: [400, 900], bodyWeight: [300, 700], baseFontSize: [14, 20], headingScale: [1, 1.5], bodyLineHeight: [1.2, 2],
+  buttonRadius: [0, 32], buttonHoverBrightness: [.75, 1], cardRadius: [0, 32], cardContentSpacing: [4, 32], badgeRadius: [0, 20],
+  badgeFontWeight: [400, 900], inputRadius: [0, 24], contentMaxWidth: [960, 1920], sectionSpacing: [16, 128],
+  productGridGap: [4, 48], cardGap: [4, 48],
+};
+
+function validateThemeColors(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new BadRequestException('Theme colors must be an object');
+  }
+  const input = raw as Record<string, unknown>;
+  const legacyMap: Record<string, unknown> = {
+    ...input,
+    tertiaryColor: input.tertiaryColor ?? input.accentColor,
+    backgroundPrimaryColor: input.backgroundPrimaryColor ?? input.backgroundColor,
+    textPrimaryColor: input.textPrimaryColor ?? input.textColor,
+    errorColor: input.errorColor ?? input.dangerColor,
+  };
+  const output: Record<string, string | number | boolean> = {};
+  const fields = { ...THEME_COLOR_DEFAULTS, ...APPEARANCE_DEFAULTS };
+  for (const [key, fallback] of Object.entries(fields)) {
+    let value = legacyMap[key] ?? fallback;
+    if (THEME_COLOR_FIELDS.has(key)) {
+      if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) throw new BadRequestException(`Invalid HEX color for ${key}`);
+      value = value.toLowerCase();
+    } else if (key === 'cardBorderVisible') {
+      if (typeof value !== 'boolean') throw new BadRequestException('Invalid value for cardBorderVisible');
+    } else if (THEME_ENUMS[key]) {
+      if (typeof value !== 'string' || !THEME_ENUMS[key].includes(value)) throw new BadRequestException(`Invalid value for ${key}`);
+    } else if (THEME_RANGES[key]) {
+      const [min, max] = THEME_RANGES[key];
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw new BadRequestException(`Invalid value for ${key}`);
+    }
+    output[key] = value as string | number | boolean;
+  }
+  return output;
+}
+
 // P6: these setting fields hold admin-authored HTML that the storefront renders
 // with dangerouslySetInnerHTML (cookie banner text, About mission/vision).
 // They are sanitized on write with the product-description allow-list. Other
@@ -106,13 +177,21 @@ export class SettingsService {
   // 12C-A-F2: the invoice business identity is validated and normalised before it is stored (text limits, https logo on an
   // allow-listed host, valid e-mail / phone / registration numbers); other keys are untouched.
   private checkKnownKey(key: string, raw: unknown): unknown {
+    if (key === 'theme_colors') return validateThemeColors(raw);
     if (key !== INVOICE_BUSINESS_SETTING_KEY) return raw;
     const r = validateInvoiceBusinessInput(raw);
     if (!r.ok) throw new BadRequestException(r.errors.join('; '));
     return r.value;
   }
 
-  async upsert(dto: UpsertSettingDto) {
+  private assertThemeRole(key: string, role?: string) {
+    if (key === 'theme_colors' && role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('Only a Super Admin can change storefront theme colors');
+    }
+  }
+
+  async upsert(dto: UpsertSettingDto, role?: string) {
+    this.assertThemeRole(dto.key, role);
     if (isHomeLayoutKey(dto.key)) return this.writeHomepageLayout(dto.key, dto.value);
     const value = sanitizeSettingHtmlFields(this.checkKnownKey(dto.key, dto.value)) as any;
     const record = await this.prisma.siteSetting.upsert({
@@ -167,7 +246,8 @@ export class SettingsService {
     }
   }
 
-  async update(key: string, dto: UpdateSettingDto) {
+  async update(key: string, dto: UpdateSettingDto, role?: string) {
+    this.assertThemeRole(key, role);
     const existing = await this.prisma.siteSetting.findUnique({
       where: { key },
     });
@@ -182,7 +262,8 @@ export class SettingsService {
     return updated;
   }
 
-  async remove(key: string) {
+  async remove(key: string, role?: string) {
+    this.assertThemeRole(key, role);
     const existing = await this.prisma.siteSetting.findUnique({
       where: { key },
     });
