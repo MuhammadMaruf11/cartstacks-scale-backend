@@ -57,7 +57,11 @@ export class CategoriesService {
       : dto.image;
 
     const category = await this.prisma.category.create({
-      data: { ...dto, image, canonicalUrl: cleanText(dto.canonicalUrl) ?? null },
+      data: {
+        ...dto,
+        image,
+        canonicalUrl: cleanText(dto.canonicalUrl) ?? null,
+      },
     });
     await this.invalidateCache();
     return category;
@@ -157,14 +161,18 @@ export class CategoriesService {
    */
   async findAdminTree() {
     const [rows, counts] = await Promise.all([
-      this.prisma.category.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.category.findMany({
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      }),
       this.prisma.product.groupBy({
         by: ['categoryId'],
         where: { categoryId: { not: null } },
         _count: { _all: true },
       }),
     ]);
-    const direct = new Map(counts.map((c) => [c.categoryId as string, c._count._all]));
+    const direct = new Map(
+      counts.map((c) => [c.categoryId as string, c._count._all]),
+    );
     const tree = this.nest(rows);
     const decorate = (node: any): { total: number; descendants: number } => {
       let total = direct.get(node.id) ?? 0;
@@ -279,7 +287,8 @@ export class CategoriesService {
         where: { id: nextParentId },
         select: { id: true },
       });
-      if (!parentExists) throw new BadRequestException('Parent category not found');
+      if (!parentExists)
+        throw new BadRequestException('Parent category not found');
       await this.assertNoCycle(id, nextParentId);
     }
 
@@ -303,7 +312,9 @@ export class CategoriesService {
       ...dto,
       ...(image !== undefined && { image }),
       // '' clears the override (NULL); undefined leaves it untouched
-      ...(dto.canonicalUrl !== undefined && { canonicalUrl: cleanText(dto.canonicalUrl) ?? null }),
+      ...(dto.canonicalUrl !== undefined && {
+        canonicalUrl: cleanText(dto.canonicalUrl) ?? null,
+      }),
     };
     let updated;
     if (nextParentId !== current.parentId) {
