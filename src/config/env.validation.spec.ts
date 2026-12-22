@@ -24,6 +24,19 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...base, PRISMA_LOG_QUERIES: 'yes' })).toThrow();
   });
 
+  it('preserves the opt-in vault configuration so .env values reach IntegrationVaultService', () => {
+    const config = {
+      ...base,
+      VAULT_ENABLED: 'true',
+      VAULT_ENCRYPTION_KEY_VERSION: '1',
+      VAULT_ENCRYPTION_KEY_FILE: '/protected/vault-key',
+      VAULT_ENCRYPTION_KEYRING_FILE: '/protected/vault-keyring.json',
+    };
+    expect(validateEnv(config)).toMatchObject(config);
+    expect(validateEnv({ ...base, VAULT_ENABLED: 'false' })).toMatchObject({ VAULT_ENABLED: 'false' });
+    expect(() => validateEnv({ ...base, VAULT_ENABLED: 'yes' })).toThrow();
+  });
+
   it('Redis is OPTIONAL: a config without REDIS_URL (or with an empty one) is valid', () => {
     const { REDIS_URL, ...noRedis } = base as Record<string, string>;
     void REDIS_URL;

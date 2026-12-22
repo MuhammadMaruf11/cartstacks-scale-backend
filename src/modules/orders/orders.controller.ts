@@ -22,6 +22,7 @@ import { OrdersService } from './orders.service';
 import { OrderCrudService } from './crud/order-crud.service';
 import { OrderOriginService } from './order-origin.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { NOTIFICATION_TYPES } from '../notifications/notifications.contract';
 import { CreateOrderDto } from './dto/create-orders.dto';
 import { QuoteOrderDto } from './dto/quote-order.dto';
 import { UpdateOrderDto } from './dto/update-orders.dto';
@@ -86,7 +87,7 @@ export class OrdersController {
       // Real customer event: tell admins who can view orders. Persisted first; never fails the order
       // (notifyBestEffort logs instead of throwing; dedupeKey makes a repeat harmless).
       await this.notifications.notifyBestEffort({
-        type: 'ORDER_CREATED',
+        type: NOTIFICATION_TYPES.orderCreated,
         message: `New order ${(order as { orderNumber?: string }).orderNumber ?? ''}`.trim(),
         relatedType: 'order',
         relatedId: String(order.id),

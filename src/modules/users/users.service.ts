@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -20,6 +21,16 @@ import {
   setOwnProfileImage,
 } from './profile-image.core';
 import { UpdateSuperAdminProfileDto } from './dto/update-super-admin-profile.dto';
+import { AuditLogService } from '../rbac/audit-log.service';
+import {
+  accountCreatedAudit,
+  accountDeactivatedAudit,
+  accountPasswordChangeFailedAudit,
+  accountPasswordChangedAudit,
+  accountUpdatedAudit,
+  recordAuditBestEffort,
+  type AccountAuditEntry,
+} from './account-audit.util';
 
 const SALT_ROUNDS = 12;
 
@@ -51,13 +62,24 @@ const SAFE_SELECT = {
 
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
     private readonly config: ConfigService,
+    // V1.1.0 Task 04: TypeScript-optional so existing 3-argument construction (specs, scripts) is unchanged. Nest still
+    // injects it (UsersModule imports RbacModule); no parameter decorator, which the offline spec harnesses cannot transform.
+    private readonly auditLog?: AuditLogService,
   ) {}
 
-  async create(dto: CreateUserDto) {
+  // Account audit rows are written AFTER the business write and never change its outcome (see recordAuditBestEffort).
+  private audit(entry: AccountAuditEntry | null) {
+    return recordAuditBestEffort(this.auditLog, entry, (m, e) => this.logger.error(m, e instanceof Error ? e.stack : String(e)));
+  }
+
+  /** `actorId` is the AUTHENTICATED user (controller: @CurrentUser('id')); it is never read from a DTO. */
+  async create(dto: CreateUserDto, actorId: string | null = null) {
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
@@ -65,7 +87,7 @@ export class UsersService {
 
     const passwordHash = await bcrypt.hash(dto.password, SALT_ROUNDS);
 
-    return this.prisma.user.create({
+    const created = await this.prisma.user.create({
       data: {
         name: dto.name,
         email: dto.email,
@@ -76,6 +98,8 @@ export class UsersService {
       },
       select: SAFE_SELECT,
     });
+    await this.audit(accountCreatedAudit({ actorId, user: created }));
+    return created;
   }
 
   async findAll(params?: { page?: number; limit?: number; search?: string }) {
@@ -118,21 +142,27 @@ export class UsersService {
     return user;
   }
 
-  async update(id: string, dto: UpdateUserDto) {
-    return this.prisma.user.update({
+  async update(id: string, dto: UpdateUserDto, actorId: string | null = null) {
+    // Read-only snapshot for the audit diff. If the user does not exist this is null and update() below fails exactly as before.
+    const before = await this.prisma.user.findUnique({ where: { id }, select: SAFE_SELECT });
+    const updated = await this.prisma.user.update({
       where: { id },
       data: dto,
       select: SAFE_SELECT,
     });
+    if (before) await this.audit(accountUpdatedAudit({ actorId, before, after: updated }));
+    return updated;
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
-    return this.prisma.user.update({
+  async remove(id: string, actorId: string | null = null) {
+    const before = await this.findOne(id);
+    const updated = await this.prisma.user.update({
       where: { id },
       data: { isActive: false },
       select: SAFE_SELECT,
     });
+    await this.audit(accountDeactivatedAudit({ actorId, before, after: updated }));
+    return updated;
   }
 
   async changePassword(id: string, dto: ChangePasswordDto) {
@@ -140,8 +170,11 @@ export class UsersService {
     if (!user) throw new NotFoundException('User not found');
 
     const valid = await bcrypt.compare(dto.currentPassword, user.passwordHash);
-    if (!valid)
+    if (!valid) {
+      // The attempt really failed, so the failure is known: record it, then fail exactly as before.
+      await this.audit(accountPasswordChangeFailedAudit({ actorId: id, userId: id }));
       throw new UnauthorizedException('Current password is incorrect');
+    }
 
     const passwordHash = await bcrypt.hash(dto.newPassword, SALT_ROUNDS);
     await this.prisma.user.update({ where: { id }, data: { passwordHash } });
@@ -149,6 +182,8 @@ export class UsersService {
       where: { userId: id },
       data: { revoked: true },
     });
+    // Self-service route: the actor IS the authenticated user (`id` comes from the JWT, never the body).
+    await this.audit(accountPasswordChangedAudit({ actorId: id, userId: id }));
 
     return { success: true };
   }

@@ -5,10 +5,11 @@ import { AbandonedCartController, CartRecoveryController } from './abandoned-car
 import { AbandonedCartDispatcher } from './abandoned-cart.dispatcher';
 import { AbandonedCartService } from './abandoned-cart.service';
 import { AbandonedCartSettingsService } from './abandoned-cart.settings.service';
+import { PlatformFeaturesModule } from '../platform-features/platform-features.module';
 
 // RbacModule exports AuditLogService.
 @Module({
-  imports: [NewsletterModule, RbacModule],
+  imports: [NewsletterModule, RbacModule, PlatformFeaturesModule],
   controllers: [AbandonedCartController, CartRecoveryController],
   providers: [AbandonedCartService, AbandonedCartSettingsService, AbandonedCartDispatcher],
 })

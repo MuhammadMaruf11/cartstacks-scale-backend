@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/restrict-template-expressions */
 /* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
 import {
   Injectable,
@@ -15,6 +14,13 @@ import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { QUEUE_NAMES } from '../queue/queue-names';
+import {
+  DEFAULT_JOB_BACKOFF_MS,
+  DEFAULT_JOB_MAX_ATTEMPTS,
+  isPermanentJobError,
+  jobBackoffMs,
+  sanitizeJobError,
+} from './job-errors';
 
 /**
  * BACKGROUND JOB GATEWAY: BullMQ (Redis) when it is healthy, a durable PostgreSQL queue otherwise.
@@ -35,6 +41,10 @@ import { QUEUE_NAMES } from '../queue/queue-names';
  *    (kept, counted by /health/ready); a RUNNING job whose worker vanished is re-queued after STALE_MS.
  *  - Cost: one indexed query per tick (TICK_MS) per instance, only when a handler is registered.
  *  - Limitations: jobs already inside Redis cannot be read or cancelled while Redis is down; they resume when it returns.
+ *  - V1.1.0 Task 05: (1) retry parity - a producer that gives no attempts/backoff now gets the PostgreSQL defaults (3 x 5 s,
+ *    exponential) on BullMQ too (BullMQ alone would have run it ONCE); (2) a handler may throw PermanentJobError: PostgreSQL
+ *    -> DEAD immediately, BullMQ -> UnrecoverableError (no pointless retries); (3) error text is credential-sanitised before it
+ *    is stored/logged; (4) shutdown drains the in-flight tick and hands un-started claimed jobs back (attempt not charged).
  */
 export type JobHandler = (job: {
   id: string;
@@ -86,6 +96,8 @@ async function addReplacingFailed(
   return bq.add(name, data as never, opts as never);
 }
 const CLEAN_EVERY_MS = 60 * 60_000;
+/** Max time onModuleDestroy waits for the in-flight job (Kubernetes/docker default stop grace is 10-30 s). */
+const SHUTDOWN_WAIT_MS = 20_000;
 
 @Injectable()
 export class JobsService implements OnModuleInit, OnModuleDestroy {
@@ -94,6 +106,9 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private lastClean = 0;
+  /** Set by onModuleDestroy: no new claims, un-started claimed jobs go back to PENDING. */
+  private closing = false;
+  private inflight: Promise<void> | null = null;
 
   /** BullMQ queues, present only when Redis is configured (QueueModule registers them conditionally). */
   private readonly bull = new Map<string, Queue>();
@@ -131,7 +146,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
     this.lastQueueErrorLogAt = now;
     const msg =
       err instanceof Error
-        ? err.message.replace(/rediss?:\/\/\S+/gi, 'redis://***')
+        ? sanitizeJobError(err.message.replace(/rediss?:\/\/\S+/gi, 'redis://***'))
         : 'unknown';
     this.logger.warn(`BullMQ queue "${queue}" error: ${msg}`);
   }
@@ -181,8 +196,24 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
     void this.tick();
   }
 
-  onModuleDestroy() {
+  /** Graceful stop: no new ticks/claims; wait (bounded) for the job currently running so it can finish and be recorded. */
+  async onModuleDestroy() {
+    this.closing = true;
     if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    const inflight = this.inflight;
+    if (!inflight) return;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        this.logger.warn(
+          `Shutdown: a job is still running after ${SHUTDOWN_WAIT_MS} ms; it stays RUNNING and is re-queued by stale recovery`,
+        );
+        resolve();
+      }, SHUTDOWN_WAIT_MS);
+    });
+    await Promise.race([inflight.catch(() => undefined), timeout]);
+    if (timer) clearTimeout(timer);
   }
 
   async enqueue(
@@ -205,10 +236,12 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
               {
                 jobId: bullId(opts.dedupeKey ?? jid),
                 delay: Math.max(0, runAt.getTime() - Date.now()),
-                ...(opts.maxAttempts ? { attempts: opts.maxAttempts } : {}),
-                ...(opts.backoffMs
-                  ? { backoff: { type: 'exponential', delay: opts.backoffMs } }
-                  : {}),
+                // Same defaults as the PostgreSQL row (maxAttempts 3, backoff 5 s): without them BullMQ ran a job ONCE.
+                attempts: opts.maxAttempts ?? DEFAULT_JOB_MAX_ATTEMPTS,
+                backoff: {
+                  type: 'exponential',
+                  delay: opts.backoffMs ?? DEFAULT_JOB_BACKOFF_MS,
+                },
               },
             ),
           BULL_GUARD_MS,
@@ -221,7 +254,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
       } catch (err) {
         this.bullFailedAt = Date.now();
         this.logger.warn(
-          `BullMQ enqueue failed for ${queue}, using the PostgreSQL queue: ${err instanceof Error ? err.message : err}`,
+          `BullMQ enqueue failed for ${queue}, using the PostgreSQL queue: ${sanitizeJobError(err)}`,
         );
         // fall through: the SAME jid is used for the PG row, so a Bull copy that did land cannot run twice (ledger)
       }
@@ -275,7 +308,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
       }, BULL_GUARD_MS);
     } catch (err) {
       this.logger.warn(
-        `BullMQ job ${dedupeKey} not cancelled: ${err instanceof Error ? err.message : err}`,
+        `BullMQ job ${dedupeKey} not cancelled: ${sanitizeJobError(err)}`,
       );
     }
   }
@@ -329,8 +362,19 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async tick() {
-    if (this.running || this.handlers.size === 0) return;
+    if (this.running || this.closing || this.handlers.size === 0) return;
     this.running = true;
+    const body = this.tickBody();
+    this.inflight = body;
+    try {
+      await body;
+    } finally {
+      this.running = false;
+      this.inflight = null;
+    }
+  }
+
+  private async tickBody() {
     try {
       const active = this.bullActive();
       if (active !== this.wasBullActive) {
@@ -343,19 +387,21 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
       if (active)
         await this.relay(); // Redis is back: hand pending PG jobs to BullMQ; the PG worker stays idle
       else {
-        for (let round = 0; round < 10; round++) {
+        for (let round = 0; round < 10 && !this.closing; round++) {
           const batch = await this.claim([...this.handlers.keys()], false);
           if (batch.length === 0) break;
-          for (const j of batch) await this.run(j); // sequential: bounded load on SMTP / DB
+          for (const j of batch) {
+            if (this.closing) {
+              await this.release(j); // claimed but not started: hand it back, attempt not charged
+              continue;
+            }
+            await this.run(j); // sequential: bounded load on SMTP / DB
+          }
         }
       }
       await this.cleanup();
     } catch (err) {
-      this.logger.error(
-        `Job tick failed: ${err instanceof Error ? err.message : err}`,
-      );
-    } finally {
-      this.running = false;
+      this.logger.error(`Job tick failed: ${sanitizeJobError(err)}`);
     }
   }
 
@@ -398,7 +444,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
             Prisma.sql`UPDATE background_jobs SET status = 'PENDING', attempts = GREATEST(attempts - 1, 0), "lockedAt" = NULL, "claimToken" = NULL, "updatedAt" = now() WHERE id = ${j.id} AND "claimToken" = ${j.claimToken} AND status = 'RUNNING'`,
           );
           this.logger.warn(
-            `Relay to BullMQ failed, job ${j.id} stays in PostgreSQL: ${err instanceof Error ? err.message : err}`,
+            `Relay to BullMQ failed, job ${j.id} stays in PostgreSQL: ${sanitizeJobError(err)}`,
           );
           return;
         }
@@ -433,7 +479,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
       }
     } catch (err) {
       this.logger.warn(
-        `Completion ledger unavailable (job runs anyway): ${err instanceof Error ? err.message : err}`,
+        `Completion ledger unavailable (job runs anyway): ${sanitizeJobError(err)}`,
       );
     }
     await handler({ id: key, name: job.name, payload, attempt: job.attempt });
@@ -443,7 +489,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
       )
       .catch((err: unknown) =>
         this.logger.warn(
-          `Completion not recorded for ${key}: ${err instanceof Error ? err.message : err}`,
+          `Completion not recorded for ${key}: ${sanitizeJobError(err)}`,
         ),
       );
   }
@@ -493,7 +539,7 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
         attempt: j.attempts,
       });
     } catch (err) {
-      await this.fail(j, err instanceof Error ? err.message : String(err));
+      await this.fail(j, err);
       return;
     }
     // exact-token completion: a recovered/re-claimed job is never overwritten by a stalled worker
@@ -511,11 +557,13 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
       backoffMs: number;
       queue: string;
     },
-    message: string,
+    cause: unknown,
   ) {
-    const exhausted = j.attempts >= j.maxAttempts;
-    const delay = j.backoffMs * 2 ** Math.max(0, j.attempts - 1);
-    const err = message.slice(0, 500);
+    // A PermanentJobError can never succeed on retry (malformed payload, validation failure): straight to DEAD.
+    const permanent = isPermanentJobError(cause);
+    const exhausted = permanent || j.attempts >= j.maxAttempts;
+    const delay = jobBackoffMs(j.attempts, j.backoffMs);
+    const err = (permanent ? 'permanent failure: ' : '') + sanitizeJobError(cause);
     await this.prisma.$executeRaw(Prisma.sql`
       UPDATE background_jobs
          SET status = ${exhausted ? 'DEAD' : 'PENDING'}, "lastError" = ${err}, "lockedAt" = NULL, "claimToken" = NULL,
@@ -523,12 +571,21 @@ export class JobsService implements OnModuleInit, OnModuleDestroy {
        WHERE id = ${j.id} AND "claimToken" = ${j.claimToken} AND status = 'RUNNING'`);
     if (exhausted)
       this.logger.error(
-        `Job ${j.id} (${j.queue}) is DEAD after ${j.attempts} attempt(s): ${err}`,
+        `Job ${j.id} (${j.queue}) is DEAD after ${j.attempts} attempt(s)${permanent ? ' (permanent failure, not retried)' : ''}: ${err}`,
       );
     else
       this.logger.warn(
         `Job ${j.id} (${j.queue}) failed (attempt ${j.attempts}/${j.maxAttempts}), retry in ${Math.round(delay / 1000)}s: ${err}`,
       );
+  }
+
+  /** Gives a claimed-but-not-started job back to the queue (shutdown). Exact-token, attempt not charged. */
+  private async release(j: { id: string; claimToken: string }) {
+    await this.prisma
+      .$executeRaw(
+        Prisma.sql`UPDATE background_jobs SET status = 'PENDING', attempts = GREATEST(attempts - 1, 0), "lockedAt" = NULL, "claimToken" = NULL, "updatedAt" = now() WHERE id = ${j.id} AND "claimToken" = ${j.claimToken} AND status = 'RUNNING'`,
+      )
+      .catch(() => undefined); // worst case: stale recovery re-queues it
   }
 
   /** A worker that vanished leaves RUNNING rows behind: re-queue them (or DEAD when exhausted). Token cleared. */

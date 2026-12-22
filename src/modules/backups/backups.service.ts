@@ -15,6 +15,8 @@ import { createReadStream, promises as fs } from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { NOTIFICATION_TYPES } from '../notifications/notifications.contract';
+import { sanitizeErrorText } from '../../common/utils/sanitize-error';
 import {
   BackupRunner,
   type BackupKindName,
@@ -160,9 +162,9 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
         },
         afterSuccess: () => this.applyRetention(),
         notifyFailure: async (id, kind, msg) => {
-          await this.notifications.notify({
-            type: 'BACKUP_FAILED',
-            message: `Database backup (${kind.toLowerCase()}) failed: ${msg.slice(0, 120)}`,
+          await this.notifications.notifyBestEffort({
+            type: NOTIFICATION_TYPES.backupFailed,
+            message: `Database backup (${kind.toLowerCase()}) failed: ${sanitizeErrorText(msg, 120)}`,
             relatedType: 'backup',
             relatedId: id,
             link: '/admin/settings/backups',

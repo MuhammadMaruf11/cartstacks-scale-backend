@@ -90,6 +90,38 @@ describe('seedDefaultRole', () => {
     expect(f.keysOf('super-admin')).toEqual([...CATALOG_KEYS].sort());
   });
 
+  it('Super Admin gets platform view/manage while Admin and Staff defaults do not', async () => {
+    const f = fakeDb();
+    const sa = { name: 'Super Admin', slug: 'super-admin', description: 'all', isSystem: true, permissions: '*' as const };
+    await seedDefaultRole(f.db, sa, PERMS, CATALOG_KEYS);
+    await seedDefaultRole(f.db, spec('admin'), PERMS, CATALOG_KEYS);
+    await seedDefaultRole(f.db, spec('staff'), PERMS, CATALOG_KEYS);
+
+    for (const key of ['platform.features.view', 'platform.features.manage']) {
+      expect(f.keysOf('super-admin')).toContain(key);
+      expect(f.keysOf('admin')).not.toContain(key);
+      expect(f.keysOf('staff')).not.toContain(key);
+    }
+  });
+
+  it('re-running system-role provisioning tops up missing platform grants without duplicate joins or touching custom grants', async () => {
+    const f = fakeDb();
+    const sa = { name: 'Super Admin', slug: 'super-admin', description: 'all', isSystem: true, permissions: '*' as const };
+    f.roles.set('super-admin', { id: 'role:super-admin', name: 'Super Admin', slug: 'super-admin', description: 'x', isSystem: true });
+    f.roles.set('admin', { id: 'role:admin', name: 'Admin', slug: 'admin', description: 'x', isSystem: false });
+    f.grants.add('role:admin|perm:platform.features.view'); // explicit existing custom grant is preserved
+    f.grants.delete('role:super-admin|perm:platform.features.view');
+
+    await seedDefaultRole(f.db, sa, PERMS, CATALOG_KEYS);
+    const countAfterRepair = f.grants.size;
+    await seedDefaultRole(f.db, sa, PERMS, CATALOG_KEYS);
+
+    expect(f.keysOf('super-admin')).toContain('platform.features.view');
+    expect(f.keysOf('super-admin')).toContain('platform.features.manage');
+    expect(f.keysOf('admin')).toEqual(['platform.features.view']);
+    expect(f.grants.size).toBe(countAfterRepair);
+  });
+
   it('reactivates an existing Super Admin RBAC role so permission guards can resolve its system grants', async () => {
     const f = fakeDb();
     f.roles.set('super-admin', { id: 'role:super-admin', name: 'Super Admin', slug: 'super-admin', description: 'x', isSystem: true, isActive: false });

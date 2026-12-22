@@ -4,6 +4,7 @@ import type { VisitorExportAuditDto } from './dto/visitor-data-export-query.dto'
 import { cleanText, normalizePage, parseReferrer, sanitizeEvent } from '../visitor-tracking/visitor-tracking.policy';
 import type { VisitorDataExportQueryDto } from './dto/visitor-data-export-query.dto';
 import { resolvePage, resolveReportRange, ReportQueryError, type PageParams, type ReportRange } from './visitor-report.policy';
+import { redactAuditData } from '../../rbac/audit-redact.util';
 
 type Dataset = 'visitors' | 'sessions' | 'page_views' | 'events' | 'campaign_attribution' | 'product_interactions';
 const PRODUCT_EVENT_TYPES = ['product_view', 'product_click', 'product_compare', 'add_to_cart', 'remove_from_cart'];
@@ -19,11 +20,11 @@ export class VisitorDataExportService {
     if (!actorId || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to) {
       throw new BadRequestException('Invalid export audit metadata.');
     }
-    await this.prisma.auditLog.create({ data: {
+    await this.prisma.auditLog.create({ data: redactAuditData({
       actorId, action: 'visitor_analytics.data_export', module: 'visitor_analytics',
       entityId: `export:${dto.dataset}:${dto.fromDate}:${dto.toDate}`,
       after: { dataset: dto.dataset, format: dto.format, recordCount: dto.recordCount, fromDate: dto.fromDate, toDate: dto.toDate, complete: true },
-    } });
+    }) });
     return { success: true };
   }
 

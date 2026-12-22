@@ -48,6 +48,7 @@ import {
 import { EXCLUDED_FROM_SALES } from './order-reporting.constants';
 import { orderKindWhere, type OrderKind } from './crud/order-crud.util';
 import { orderEmailJob } from '../../jobs/order-email-job';
+import { sanitizeJobError } from '../../jobs/job-errors';
 import { isIdempotencyKeyViolation, itemsSignature, normalizeIdempotencyKey } from './checkout-idempotency.util';
 import { isEligibleAnalyticsAttribution } from './analytics-attribution.util';
 import { normalizeTrackingSettings, VISITOR_TRACKING_SETTING_KEY } from '../analytics/visitor-tracking/visitor-tracking.policy';
@@ -1828,7 +1829,7 @@ export class OrdersService {
     try {
       this.jobs.nudge();
     } catch (err) {
-      this.logger.warn(`Queue nudge failed for order ${result.id}: ${err instanceof Error ? err.message : err}`);
+      this.logger.warn(`Queue nudge failed for order ${result.id}: ${sanitizeJobError(err)}`);
     }
   }
 
@@ -3279,7 +3280,7 @@ export class OrdersService {
         .enqueue(job.queue, job.name, job.payload, job.options)
         .catch((err) =>
           this.logger.error(
-            `Failed to enqueue ${emailEvent} email for order ${order.id}: ${err instanceof Error ? err.message : err}`,
+            `Failed to enqueue ${emailEvent} email for order ${order.id}: ${sanitizeJobError(err)}`,
           ),
         );
     }

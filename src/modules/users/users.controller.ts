@@ -34,8 +34,8 @@ export class UsersController {
   @Roles(Role.SUPER_ADMIN)
   @RequirePermissions('accounts.create')
   @Post()
-  create(@Body() dto: CreateUserDto) {
-    return this.usersService.create(dto);
+  create(@Body() dto: CreateUserDto, @CurrentUser('id') actorId: string) {
+    return this.usersService.create(dto, actorId ?? null);
   }
 
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
@@ -158,14 +158,18 @@ export class UsersController {
   @Roles(Role.SUPER_ADMIN)
   @RequirePermissions('accounts.update')
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateUserDto) {
-    return this.usersService.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+    @CurrentUser('id') actorId: string,
+  ) {
+    return this.usersService.update(id, dto, actorId ?? null);
   }
 
   @Roles(Role.SUPER_ADMIN)
   @RequirePermissions('accounts.delete')
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.usersService.remove(id);
+  remove(@Param('id') id: string, @CurrentUser('id') actorId: string) {
+    return this.usersService.remove(id, actorId ?? null);
   }
 }

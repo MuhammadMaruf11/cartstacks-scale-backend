@@ -14,11 +14,13 @@ import {
   ManualRecipientsQueryDto,
   ManualRecipientUpdateDto,
 } from './dto/create-newsletter-campaign.dto';
+import { RequireModule, AlwaysAvailable } from '../platform-features/module-enabled.decorator';
 
 /** MANUAL BULK E-MAIL recipients. Adding an address is not consent; recording consent is a separate, stricter permission. */
 @ApiTags('Newsletter')
 @ApiBearerAuth()
 @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+@RequireModule('newsletter')
 @Controller('newsletter/manual-recipients')
 export class ManualRecipientsController {
   constructor(private readonly service: ManualRecipientsService) {}
@@ -77,6 +79,7 @@ export class ManualRecipientsController {
   }
 
   @Post(':id/withdraw')
+  @AlwaysAvailable() // compliance: consent withdrawal keeps working while the module is disabled
   @RequirePermissions('newsletter.manage_consent')
   withdraw(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') adminId?: string) {
     return this.service.withdraw(id, adminId);

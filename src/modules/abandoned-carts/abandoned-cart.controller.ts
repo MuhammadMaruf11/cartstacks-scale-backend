@@ -10,12 +10,14 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AbandonedCartService } from './abandoned-cart.service';
 import { AbandonedCartSettingsService } from './abandoned-cart.settings.service';
 import { RecoveryTokenDto, SyncCartDto } from './dto/sync-cart.dto';
+import { RequireModule } from '../platform-features/module-enabled.decorator';
 
 // ADMIN. Every route needs its own permission (enforced server-side by the global PermissionsGuard); the Roles line is
 // only the "is this a back-office token at all" gate shared by every admin controller. Super Admin resolves to all keys.
 @ApiTags('Abandoned carts')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
+@RequireModule('abandoned_carts')
 @Controller('abandoned-carts')
 export class AbandonedCartController {
   constructor(

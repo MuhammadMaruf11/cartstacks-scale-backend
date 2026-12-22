@@ -3,6 +3,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { JobsService } from '../../jobs/jobs.service';
+import { PermanentJobError, sanitizeJobError } from '../../jobs/job-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { QUEUE_NAMES } from '../../queue/queue-names';
@@ -63,7 +64,21 @@ export class OrderEmailProcessor implements OnModuleInit {
   > {
     if (job.name !== 'order-email') return 'ignored';
 
-    const { orderId, event } = job.payload as OrderEmailJobData;
+    // V1.1.0 Task 05: a payload without orderId / event can never succeed (it used to reach Prisma as `where: { id: undefined }`
+    // and be retried 6 times): fail permanently with a clear reason instead of burning the whole retry budget.
+    const raw = job.payload as Partial<OrderEmailJobData> | null | undefined;
+    if (
+      !raw ||
+      typeof raw.orderId !== 'string' ||
+      raw.orderId.length === 0 ||
+      typeof raw.event !== 'string' ||
+      raw.event.length === 0
+    ) {
+      throw new PermanentJobError(
+        'order-email job has an invalid payload (orderId and event are required)',
+      );
+    }
+    const { orderId, event } = raw as OrderEmailJobData;
 
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
@@ -100,7 +115,7 @@ export class OrderEmailProcessor implements OnModuleInit {
     } catch (err) {
       // Re-thrown on purpose: the queue retries with backoff; never swallowed into a fake success.
       this.logger.warn(
-        `order-email send FAILED (will be retried by the queue): order=${order.orderNumber} event=${event} attempt=${job.attempt ?? 1}: ${err instanceof Error ? err.message : err}`,
+        `order-email send FAILED (will be retried by the queue): order=${order.orderNumber} event=${event} attempt=${job.attempt ?? 1}: ${sanitizeJobError(err)}`,
       );
       throw err;
     }

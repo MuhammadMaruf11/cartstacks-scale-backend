@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { NotificationsService } from '../notifications/notifications.service';
+import { NOTIFICATION_TYPES } from '../notifications/notifications.contract';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateContactMessageDto } from './dto/create-contact.dto';
@@ -55,7 +56,7 @@ export class ContactService {
     });
     // persisted first, pushed live, never able to fail the customer's submission
     await this.notifications.notifyBestEffort({
-      type: 'CONTACT_MESSAGE',
+      type: NOTIFICATION_TYPES.contactMessage,
       message: `New contact message ${created.caseNumber}`,
       relatedType: 'contact-message',
       relatedId: created.id,

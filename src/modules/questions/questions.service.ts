@@ -1,4 +1,5 @@
 import { NotificationsService } from '../notifications/notifications.service';
+import { NOTIFICATION_TYPES } from '../notifications/notifications.contract';
 import {
   BadRequestException,
   Injectable,
@@ -151,7 +152,7 @@ export class QuestionsService {
         },
       });
       await this.notifications.notifyBestEffort({
-        type: 'QUESTION',
+        type: NOTIFICATION_TYPES.question,
         message: `New ${target.productId ? 'product' : target.categoryId ? 'category' : 'FAQ'} question`,
         relatedType: 'question',
         relatedId: q.id,

@@ -63,6 +63,15 @@ export const envSchema = z
     BACKUP_REHEARSAL_URL: z.string().optional(),
     BACKUP_REHEARSAL_APPROVED_HOST: z.string().optional(),
     BACKUP_REHEARSAL_APPROVED_DATABASE: z.string().optional(),
+    // Integration credential vault configuration is consumed directly by
+    // IntegrationVaultService during module initialization. Keep these keys
+    // in the parsed result so ConfigModule can copy values from .env into
+    // process.env; the service performs key material and version validation.
+    VAULT_ENABLED: z.enum(['true', 'false', '1', '0']).optional(),
+    VAULT_ENCRYPTION_KEY_VERSION: z.string().optional(),
+    VAULT_ENCRYPTION_KEY: z.string().optional(),
+    VAULT_ENCRYPTION_KEY_FILE: z.string().optional(),
+    VAULT_ENCRYPTION_KEYRING_FILE: z.string().optional(),
   })
   .superRefine((env, ctx) => {
     if (env.CORS_ORIGINS?.trim()) {

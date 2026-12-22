@@ -459,6 +459,10 @@
     "20270129010000_preserve_order_cod_fee": {
       "sha256": "2a82a5e4edf481e24b9d49ca4301e2a97fe2b8547508c4547dec53d2ea47a818",
       "sha256Lf": "2a82a5e4edf481e24b9d49ca4301e2a97fe2b8547508c4547dec53d2ea47a818"
+    },
+    "20270130010000_platform_feature_permissions": {
+      "sha256": "6c2d45cf8719a2a8255eea1b682f239b0720ad5fd5355f741de2038a6b20dc4f",
+      "sha256Lf": "6c2d45cf8719a2a8255eea1b682f239b0720ad5fd5355f741de2038a6b20dc4f"
     }
   }
 }

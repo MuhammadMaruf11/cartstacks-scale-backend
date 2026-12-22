@@ -12,6 +12,7 @@ import cookieParser from 'cookie-parser';
 import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { clampPaginationInUrl } from './common/utils/pagination-clamp.util';
+import { requestContextMiddleware } from './common/middleware/request-context.middleware';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -23,6 +24,8 @@ async function bootstrap() {
   // Run OnModuleDestroy hooks (Prisma $disconnect, Redis quit, BullMQ workers)
   // on SIGTERM/SIGINT so `docker stop` shuts down cleanly.
   app.enableShutdownHooks();
+
+  app.use(requestContextMiddleware);
 
   // P6: behind a reverse proxy / load balancer (Docker, Nginx, Cloudflare,
   // Render …) every request otherwise appears to come from the proxy's IP, so
@@ -63,7 +66,7 @@ async function bootstrap() {
   app.enableCors({
     origin: config.get('cors.origin'),
     credentials: true,
-    exposedHeaders: ['Content-Disposition', 'X-Preview-Count', 'X-Preview-Selected', 'X-Preview-Skipped', 'X-Export-Requested', 'X-Export-Included', 'X-Export-Issued', 'X-Export-Skipped', 'X-Export-Replay'],
+    exposedHeaders: ['Content-Disposition', 'X-Preview-Count', 'X-Preview-Selected', 'X-Preview-Skipped', 'X-Export-Requested', 'X-Export-Included', 'X-Export-Issued', 'X-Export-Skipped', 'X-Export-Replay', 'X-Request-Id'],
   });
 
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });

@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { NewsletterChannel, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -17,6 +17,7 @@ import {
   releaseToPendingSql,
   requeueUnhandedStaleSql,
 } from './newsletter.claim-sql';
+import { PlatformFeaturesService } from '../platform-features/platform-features.service';
 
 interface Claimed {
   id: string;
@@ -89,7 +90,22 @@ export class NewsletterDispatcher implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly messaging: MessagingService,
     private readonly consent: MarketingConsentService,
+    @Optional() private readonly features?: PlatformFeaturesService,
   ) {}
+
+  /**
+   * V1.1.0 Task 08: may NEW sends be started? Module enabled AND the operator kill switch allows it. Fail-open (a missing service or
+   * an unreadable state keeps legacy behaviour). Only the claim of new work is gated: lease/stale recovery, unfinished-send
+   * finalisation and maintenance still run, and nothing already queued is cancelled or deleted.
+   */
+  private async newWorkAllowed(): Promise<boolean> {
+    if (!this.features) return true;
+    try {
+      return await this.features.allowsNewWork('newsletter', 'newsletter.dispatch');
+    } catch {
+      return true;
+    }
+  }
 
   onModuleInit() {
     if (process.env.NODE_ENV === 'test' || process.env.NEWSLETTER_DISPATCHER === 'off') return;
@@ -112,6 +128,7 @@ export class NewsletterDispatcher implements OnModuleInit, OnModuleDestroy {
     try {
       await this.failStaleSending();
       for (let round = 0; round < 10; round++) {
+        if (!(await this.newWorkAllowed())) break;
         const batch = await this.claim();
         if (batch.length === 0) break;
         await this.process(batch);

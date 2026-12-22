@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { JobsService } from '../../jobs/jobs.service';
+import { sanitizeJobError } from '../../jobs/job-errors';
 import { QUEUE_NAMES } from '../../queue/queue-names';
 
 export type ReminderEntityType = 'campaign' | 'flash-sale';
@@ -46,7 +47,7 @@ export class CampaignReminderService {
       }
       await this.jobs.enqueue(QUEUE_NAMES.CAMPAIGN_REMINDER, 'remind', { entityType, entityId, name }, { runAt: reminderAt, dedupeKey: key });
     } catch (err) {
-      this.logger.warn(`Reminder not scheduled for ${entityType} ${entityId}: ${err instanceof Error ? err.message : err}`);
+      this.logger.warn(`Reminder not scheduled for ${entityType} ${entityId}: ${sanitizeJobError(err)}`);
     }
   }
 
@@ -55,7 +56,7 @@ export class CampaignReminderService {
     try {
       await this.jobs.cancelAll(QUEUE_NAMES.CAMPAIGN_REMINDER, this.key(entityType, entityId));
     } catch (err) {
-      this.logger.warn(`Reminder not cancelled for ${entityType} ${entityId}: ${err instanceof Error ? err.message : err}`);
+      this.logger.warn(`Reminder not cancelled for ${entityType} ${entityId}: ${sanitizeJobError(err)}`);
     }
   }
 }

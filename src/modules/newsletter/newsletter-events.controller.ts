@@ -6,6 +6,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { NewsletterEventsHub } from './newsletter-events.hub';
 import { NewsletterService } from './newsletter.service';
+import { RequireModule } from '../platform-features/module-enabled.decorator';
 
 /**
  * Live campaign monitoring (SSE) and recipient history.
@@ -17,6 +18,7 @@ import { NewsletterService } from './newsletter.service';
 @ApiTags('Newsletter')
 @ApiBearerAuth()
 @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+@RequireModule('newsletter')
 @Controller('newsletter')
 export class NewsletterEventsController {
   constructor(

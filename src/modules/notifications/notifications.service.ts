@@ -1,17 +1,18 @@
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion */
-/* eslint-disable @typescript-eslint/no-unsafe-return */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import {
   Injectable,
   Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { AdminNotification, Prisma } from '@prisma/client';
 import { PermissionsService } from '../rbac/permissions.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { sanitizeErrorText } from '../../common/utils/sanitize-error';
+import {
+  CreateNotificationInput,
+  NotificationStreamEvent,
+  NotificationStreamItem,
+} from './notifications.contract';
 
 import { Observable, Subject } from 'rxjs';
 import { filter, map } from 'rxjs/operators';
@@ -21,19 +22,6 @@ import { filter, map } from 'rxjs/operators';
 // legacy AdminNotification.isRead column (see that column's own comment in
 // schema.prisma — it's kept only as the one-time migration snapshot, not a
 // live field anymore).
-interface NotificationEvent {
-  recipientUserId: string;
-  notification: {
-    id: string;
-    type: string;
-    message: string;
-    relatedId: string | null;
-    relatedType: string | null;
-    link: string | null;
-    createdAt: Date;
-  };
-}
-
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -52,7 +40,7 @@ export class NotificationsService {
   // foundation phase. If bikubuy is ever horizontally scaled across multiple
   // API instances, this would need to become a Redis pub/sub channel
   // instead — noted here rather than built now (see final report).
-  private readonly events$ = new Subject<NotificationEvent>();
+  private readonly events$ = new Subject<NotificationStreamEvent>();
 
   // NotificationsController.stream() subscribes to this, filtered to the
   // requesting admin's own userId, and never fetches anyone else's events.
@@ -64,7 +52,7 @@ export class NotificationsService {
   // indexed query every 4 s per instance (zero when nobody is connected); no Redis involved, so a Redis
   // outage cannot affect it. Events already delivered locally are de-duplicated.
   streamFor(userId: string) {
-    return new Observable<NotificationEvent['notification']>((subscriber) => {
+    return new Observable<NotificationStreamItem>((subscriber) => {
       this.addStream(userId);
       const sub = this.events$
         .pipe(
@@ -205,9 +193,7 @@ export class NotificationsService {
         this.resume = cursor; // more to read: continue from here next tick
       }
     } catch (err) {
-      this.logger.debug(
-        `Notification poll skipped: ${err instanceof Error ? err.message : err}`,
-      );
+      this.logger.debug(`Notification poll skipped: ${sanitizeErrorText(err)}`);
     } finally {
       this.polling = false;
     }
@@ -229,17 +215,8 @@ export class NotificationsService {
    * `dedupeKey` is persisted (column is UNIQUE): the same event can never notify twice, and a repeat call
    * returns the existing notification without fanning out again.
    */
-  async create(data: {
-    type: string;
-    message: string;
-    relatedType?: string;
-    relatedId?: string;
-    link?: string;
-    permission?: string;
-    userIds?: string[];
-    dedupeKey?: string;
-  }) {
-    let notification: any;
+  async create(data: CreateNotificationInput): Promise<AdminNotification> {
+    let notification: AdminNotification;
     try {
       notification = await this.prisma.adminNotification.create({
         data: {
@@ -252,17 +229,21 @@ export class NotificationsService {
         },
       });
     } catch (err) {
-      // Unique dedupeKey hit: this event was already notified. Not an error, and no second fan-out.
+      // A prior attempt may have written the notification but failed before recipient fan-out.
+      // Reuse the durable row and retry the idempotent recipient insert below.
       if (
         data.dedupeKey &&
         err instanceof Prisma.PrismaClientKnownRequestError &&
         err.code === 'P2002'
       ) {
-        return this.prisma.adminNotification.findUnique({
+        const existing = await this.prisma.adminNotification.findUnique({
           where: { dedupeKey: data.dedupeKey },
         });
+        if (existing) notification = existing;
+        else throw err;
+      } else {
+        throw err;
       }
-      throw err;
     }
 
     // Which users receive it: explicit ids, else everyone holding the permission.
@@ -282,7 +263,7 @@ export class NotificationsService {
     // Persist the recipient rows, then push to open SSE streams.
     if (recipientUserIds.length > 0) {
       const recipientData = recipientUserIds.map((userId: string) => ({
-        notificationId: notification.id as string,
+        notificationId: notification.id,
         userId,
         isRead: false,
       }));
@@ -293,16 +274,17 @@ export class NotificationsService {
       });
 
       for (const userId of recipientUserIds) {
+        if (!this.markDelivered(userId, notification.id)) continue;
         this.events$.next({
           recipientUserId: userId,
           notification: {
-            id: notification.id as string,
-            type: notification.type as string,
-            message: notification.message as string,
-            relatedId: notification.relatedId as string | null,
-            relatedType: notification.relatedType as string | null,
-            link: notification.link as string | null,
-            createdAt: notification.createdAt as Date,
+            id: notification.id,
+            type: notification.type,
+            message: notification.message,
+            relatedId: notification.relatedId,
+            relatedType: notification.relatedType,
+            link: notification.link,
+            createdAt: notification.createdAt,
           },
         });
       }
@@ -314,7 +296,7 @@ export class NotificationsService {
   /**
    * Alias method to support .notify(...) calls across different services.
    */
-  async notify(data: Parameters<NotificationsService['create']>[0]) {
+  async notify(data: CreateNotificationInput) {
     return this.create(data);
   }
 
@@ -322,14 +304,12 @@ export class NotificationsService {
    * Fire-and-log variant for callers whose primary operation has ALREADY COMMITTED (e.g. order checkout):
    * a notification problem must never turn that success into a failure. Never throws; returns null on failure.
    */
-  async notifyBestEffort(
-    data: Parameters<NotificationsService['create']>[0],
-  ): Promise<unknown | null> {
+  async notifyBestEffort(data: CreateNotificationInput): Promise<unknown> {
     try {
       return await this.create(data);
     } catch (err) {
       this.logger.error(
-        `Admin notification (${data.type}) could not be recorded: ${err instanceof Error ? err.message : err}`,
+        `Admin notification (${data.type}) could not be recorded: ${sanitizeErrorText(err)}`,
       );
       return null;
     }

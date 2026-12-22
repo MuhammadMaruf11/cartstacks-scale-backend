@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -13,6 +13,7 @@ import { AbandonedCartSettingsService } from './abandoned-cart.settings.service'
 import { decideSend, nextEmailAfterSend, retryDelayMs, validLines, type ConsentState, type SnapshotLine } from './abandoned-cart.policy';
 import { CART_ITEM_LINE_SELECT, toLineInput } from './abandoned-cart.lines';
 import { generateRecoveryToken, hashRecoveryToken } from './abandoned-cart.token';
+import { PlatformFeaturesService } from '../platform-features/platform-features.service';
 
 const TICK_MS = 60_000; // one cheap pass a minute; no Redis, no tight polling
 const FIRST_TICK_MS = 45_000;
@@ -75,7 +76,22 @@ export class AbandonedCartDispatcher implements OnApplicationBootstrap, OnApplic
     private readonly settings: AbandonedCartSettingsService,
     private readonly consent: MarketingConsentService,
     private readonly messaging: MessagingService,
+    @Optional() private readonly features?: PlatformFeaturesService,
   ) {}
+
+  /**
+   * V1.1.0 Task 08: may NEW sends be started? Module enabled AND the operator kill switch allows it. Fail-open (a missing service or
+   * an unreadable state keeps legacy behaviour). Only the claim of new work is gated: lease/stale recovery, unfinished-send
+   * finalisation and maintenance still run, and nothing already queued is cancelled or deleted.
+   */
+  private async newWorkAllowed(): Promise<boolean> {
+    if (!this.features) return true;
+    try {
+      return await this.features.allowsNewWork('abandoned_carts', 'abandoned_carts.dispatch');
+    } catch {
+      return true;
+    }
+  }
 
   onApplicationBootstrap() {
     if (process.env.NODE_ENV === 'test' || process.env.ABANDONED_CART_SCHEDULER === 'off') return;
@@ -118,6 +134,7 @@ export class AbandonedCartDispatcher implements OnApplicationBootstrap, OnApplic
       await this.recoverExpiredLeases(now);
       let sent = 0;
       for (let n = 0; n < MAX_SENDS_PER_TICK; n++) {
+        if (!(await this.newWorkAllowed())) break;
         const ids = await this.claim(CLAIM_BATCH, new Date());
         if (ids.length === 0) break;
         for (const c of ids) if (await this.processOne(c.id, c.claimToken)) sent++;

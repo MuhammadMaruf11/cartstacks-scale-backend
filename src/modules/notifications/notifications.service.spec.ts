@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { NotificationsService } from './notifications.service';
+import { NOTIFICATION_TYPES } from './notifications.contract';
 
 function createMockPrisma() {
   return {
@@ -120,10 +121,26 @@ describe('NotificationsService.create — the checkout 500 regression', () => {
     const prisma = createMockPrisma();
     const { Prisma } = jest.requireActual('@prisma/client');
     prisma.adminNotification.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 't' }));
-    prisma.adminNotification.findUnique.mockResolvedValue({ id: 'n1' });
+    prisma.adminNotification.findUnique.mockResolvedValue({ id: 'n1', type: NOTIFICATION_TYPES.orderCreated, message: 'm', relatedId: null, relatedType: null, link: null, dedupeKey: 'order:o1', isRead: false, createdAt: new Date() });
     const svc = new NotificationsService(prisma);
-    await expect(svc.notify({ type: 'T', message: 'm', userIds: ['u1'], dedupeKey: 'order:o1' })).resolves.toEqual({ id: 'n1' });
-    expect(prisma.notificationRecipient.createMany).not.toHaveBeenCalled();
+    prisma.notificationRecipient.createMany.mockResolvedValue({ count: 1 });
+    await expect(svc.notify({ type: NOTIFICATION_TYPES.orderCreated, message: 'm', userIds: ['u1'], dedupeKey: 'order:o1' })).resolves.toMatchObject({ id: 'n1' });
+    expect(prisma.notificationRecipient.createMany).toHaveBeenCalledWith({ data: [{ notificationId: 'n1', userId: 'u1', isRead: false }], skipDuplicates: true });
+  });
+
+  it('retry after recipient fan-out failure reuses the notification and completes recipient fan-out', async () => {
+    const prisma = createMockPrisma();
+    const { Prisma } = jest.requireActual('@prisma/client');
+    const existing = { id: 'n1', type: NOTIFICATION_TYPES.orderCreated, message: 'm', relatedId: null, relatedType: null, link: null, dedupeKey: 'order:o1', isRead: false, createdAt: new Date() };
+    prisma.adminNotification.create.mockResolvedValue(existing);
+    prisma.notificationRecipient.createMany.mockRejectedValueOnce(new Error('temporary db failure')).mockResolvedValueOnce({ count: 1 });
+    const svc = new NotificationsService(prisma);
+
+    await expect(svc.create({ type: NOTIFICATION_TYPES.orderCreated, message: 'm', userIds: ['u1'], dedupeKey: 'order:o1' })).rejects.toThrow('temporary db failure');
+    prisma.adminNotification.create.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 't' }));
+    prisma.adminNotification.findUnique.mockResolvedValue(existing);
+    await expect(svc.create({ type: NOTIFICATION_TYPES.orderCreated, message: 'm', userIds: ['u1'], dedupeKey: 'order:o1' })).resolves.toMatchObject({ id: 'n1' });
+    expect(prisma.notificationRecipient.createMany).toHaveBeenCalledTimes(2);
   });
 
   it('notifyBestEffort NEVER throws: a database failure is logged and null returned (cannot fail a committed order)', async () => {

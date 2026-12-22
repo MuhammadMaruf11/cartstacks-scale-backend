@@ -185,6 +185,9 @@ export const PERMISSION_CATALOG: PermissionCatalogEntry[] = [
   { key: 'newsletter.export_contacts', module: 'Newsletter', resource: 'newsletter', action: 'export_contacts', description: 'Export newsletter subscribers (all, selected or filtered) to CSV, including consent status and evidence notes. Contains personal data. Also needs newsletter.manage_contacts. Not granted to Staff by default' },
   { key: 'product_analytics.view', module: 'Product Analytics', resource: 'product_analytics', action: 'view', description: 'View per-product analytics (views, add-to-cart, incomplete orders, orders). Aggregated counts only, no customer data. Not granted to Staff by default' },
   { key: 'visitor_analytics.view', module: 'Visitor Analytics', resource: 'visitor_analytics', action: 'view', description: 'View first-party visitor analytics (sessions, page views, traffic sources, devices, storefront events). Aggregated, contains no e-mail, name, phone or IP address. Not granted to Staff by default' },
+  // --- Platform features (V1.1.0 Task 08) ----------------------------------
+  { key: 'platform.features.view', module: 'Platform', resource: 'platform_features', action: 'view', description: 'View the module registry, feature flags and their current state. Not granted to Admin or Staff by default' },
+  { key: 'platform.features.manage', module: 'Platform', resource: 'platform_features', action: 'manage', description: 'Enable or disable eligible optional modules, change feature flags and navigation visibility. Protected core modules can never be changed. Every change is audited. Highest sensitivity: Super Admin access or explicit assignment to a trusted admin role; not granted to default Admin or Staff roles' },
 ];
 
 // Default seed role → permission-key mapping. These are DEFAULT records,
@@ -196,7 +199,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[] | '*'> = {
   // PermissionsService regardless of this list, so this entry is really
   // just documentation of intent.
   'super-admin': '*',
-  admin: PERMISSION_CATALOG.filter((p) => p.key !== 'orders.force_process' && p.key !== 'roles.manage' && p.key !== 'media.force_delete' && p.key !== 'orders.offload' && p.key !== 'orders.offload_restore' && p.key !== 'orders.csv_archive' && p.key !== 'system.db_backup' && p.key !== 'system.db_restore_rehearsal' && p.key !== 'orders.audit' && p.key !== 'orders.export_internal').map((p) => p.key),
+  admin: PERMISSION_CATALOG.filter((p) => p.key !== 'orders.force_process' && p.key !== 'roles.manage' && p.key !== 'media.force_delete' && p.key !== 'orders.offload' && p.key !== 'orders.offload_restore' && p.key !== 'orders.csv_archive' && p.key !== 'system.db_backup' && p.key !== 'system.db_restore_rehearsal' && p.key !== 'orders.audit' && p.key !== 'orders.export_internal' && p.key !== 'platform.features.view' && p.key !== 'platform.features.manage').map((p) => p.key),
   staff: [
     'orders.view',
     'orders.process',

@@ -25,10 +25,12 @@ import {
   SuppressionsQueryDto,
   WithdrawConsentDto,
 } from './dto/create-newsletter-campaign.dto';
+import { RequireModule, AlwaysAvailable } from '../platform-features/module-enabled.decorator';
 
 @ApiTags('Newsletter')
 @ApiBearerAuth()
 @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+@RequireModule('newsletter')
 @Controller('newsletter')
 export class NewsletterController {
   constructor(
@@ -135,6 +137,7 @@ export class NewsletterController {
 
   // Records a withdrawal (e.g. a STOP reply on WhatsApp/SMS, or a request by phone): suppresses every address.
   @Post('contacts/:id/withdraw')
+  @AlwaysAvailable() // compliance: consent withdrawal keeps working while the module is disabled
   @RequirePermissions('newsletter.manage_consent')
   withdrawConsent(
     @Param('id', ParseUUIDPipe) id: string,

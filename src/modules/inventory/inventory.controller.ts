@@ -17,6 +17,7 @@ import { CreateInventoryDto } from './dto/create-inventory.dto';
 import { UpdateInventoryDto } from './dto/update-inventory.dto';
 import { AdjustStockDto } from './dto/adjust-stock.dto';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { RequirePermissions } from '../../common/decorators/require-permissions.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Role } from '@prisma/client';
 
@@ -28,11 +29,14 @@ export class InventoryController {
   constructor(private readonly inventoryService: InventoryService) {}
 
   @Post()
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequirePermissions('inventory.update')
   create(@Body() dto: CreateInventoryDto) {
     return this.inventoryService.create(dto);
   }
 
   @Get()
+  @RequirePermissions('inventory.view')
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -49,12 +53,14 @@ export class InventoryController {
   }
 
   @Get('summary')
+  @RequirePermissions('inventory.view')
   findLowStockCount() {
     return this.inventoryService.findLowStockCount();
   }
 
   // Declared before ':id' so it isn't swallowed by that route.
   @Get('ledger')
+  @RequirePermissions('inventory.view')
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findAllLedgerEntries(
@@ -65,11 +71,13 @@ export class InventoryController {
   }
 
   @Get(':id')
+  @RequirePermissions('inventory.view')
   findOne(@Param('id') id: string) {
     return this.inventoryService.findOne(id);
   }
 
   @Get(':id/ledger')
+  @RequirePermissions('inventory.view')
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   findLedger(
@@ -81,16 +89,21 @@ export class InventoryController {
   }
 
   @Patch(':id')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequirePermissions('inventory.update')
   update(@Param('id') id: string, @Body() dto: UpdateInventoryDto) {
     return this.inventoryService.update(id, dto);
   }
 
   @Post(':id/adjust')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequirePermissions('inventory.adjust')
   adjustStock(@Param('id') id: string, @Body() dto: AdjustStockDto, @CurrentUser('id') userId?: string) {
     return this.inventoryService.adjustStock(id, dto, userId);
   }
 
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @RequirePermissions('inventory.update')
   @Delete(':id')
   remove(@Param('id') id: string) {
     return this.inventoryService.remove(id);

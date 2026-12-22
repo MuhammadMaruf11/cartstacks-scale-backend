@@ -25,8 +25,8 @@ export class SettingsController {
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   @ApiBearerAuth()
   @Post()
-  upsert(@Body() dto: UpsertSettingDto, @CurrentUser('role') role: string) {
-    return this.service.upsert(dto, role);
+  upsert(@Body() dto: UpsertSettingDto, @CurrentUser('role') role: string, @CurrentUser('id') actorId: string) {
+    return this.service.upsert(dto, role, actorId ?? null);
   }
 
   // Safe for the public storefront — only ever serves the small allowlist of
@@ -66,14 +66,19 @@ export class SettingsController {
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   @ApiBearerAuth()
   @Patch(':key')
-  update(@Param('key') key: string, @Body() dto: UpdateSettingDto, @CurrentUser('role') role: string) {
-    return this.service.update(key, dto, role);
+  update(
+    @Param('key') key: string,
+    @Body() dto: UpdateSettingDto,
+    @CurrentUser('role') role: string,
+    @CurrentUser('id') actorId: string,
+  ) {
+    return this.service.update(key, dto, role, actorId ?? null);
   }
 
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
   @ApiBearerAuth()
   @Delete(':key')
-  remove(@Param('key') key: string, @CurrentUser('role') role: string) {
-    return this.service.remove(key, role);
+  remove(@Param('key') key: string, @CurrentUser('role') role: string, @CurrentUser('id') actorId: string) {
+    return this.service.remove(key, role, actorId ?? null);
   }
 }

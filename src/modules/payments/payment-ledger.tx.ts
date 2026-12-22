@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { assertNotHistoricalOrder } from '../orders/order-historical.guard';
+import { redactAuditData } from '../rbac/audit-redact.util';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { OrderStatus, PaymentStatus } from '@prisma/client';
 import {
@@ -93,14 +94,14 @@ export async function writeAuditTx(
   entry: { actorId?: string | null; action: string; module: string; entityId?: string | null; before?: unknown; after?: unknown },
 ) {
   await tx.auditLog.create({
-    data: {
+    data: redactAuditData({
       actorId: entry.actorId ?? null,
       action: entry.action,
       module: entry.module,
       entityId: entry.entityId ?? null,
       before: (entry.before ?? undefined) as any,
       after: (entry.after ?? undefined) as any,
-    },
+    }),
   });
 }
 

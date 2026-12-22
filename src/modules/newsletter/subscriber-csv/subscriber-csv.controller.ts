@@ -12,6 +12,7 @@ import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { SubscriberCsvService } from './subscriber-csv.service';
 import { SubscriberCsvExportDto } from './dto/subscriber-csv.dto';
 import { CSV_MAX_BYTES } from './subscriber-csv.util';
+import { RequireModule } from '../../platform-features/module-enabled.decorator';
 
 // PHASE 12B. Own route prefix (no overlap with newsletter/contacts/:id). Import routes need newsletter.import_contacts
 // AND newsletter.manage_contacts (an import creates / edits contacts); export needs newsletter.export_contacts AND
@@ -21,6 +22,7 @@ import { CSV_MAX_BYTES } from './subscriber-csv.util';
 @ApiTags('Newsletter - Subscriber CSV')
 @ApiBearerAuth()
 @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+@RequireModule('newsletter')
 @Controller('newsletter/subscriber-csv')
 export class SubscriberCsvController {
   constructor(private readonly csv: SubscriberCsvService) {}

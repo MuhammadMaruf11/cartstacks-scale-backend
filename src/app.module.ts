@@ -74,6 +74,7 @@ import { DbBackupModule } from './modules/db-backup/db-backup.module';
 import { DbRestoreRehearsalModule } from './modules/db-restore-rehearsal/db-restore.module';
 import { WishlistModule } from './modules/wishlist/wishlist.module';
 import { HealthModule } from './modules/health/health.module';
+import { PlatformFeaturesModule } from './modules/platform-features/platform-features.module';
 
 @Module({
   imports: [
@@ -164,6 +165,7 @@ import { HealthModule } from './modules/health/health.module';
     DbRestoreRehearsalModule, // Phase 09DBA: restore execution into a disposable scratch database (system.db_restore_rehearsal; Super Admin only)
     WishlistModule,
     HealthModule,
+    PlatformFeaturesModule, // V1.1.0 Task 08: feature flags & module enablement (read-only evaluation + admin API)
   ],
   providers: [
     // Order matters: Throttler -> Auth -> Roles -> Permissions. Permissions

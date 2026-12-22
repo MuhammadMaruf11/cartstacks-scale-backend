@@ -18,6 +18,7 @@
 
 import { applyManualStockAdjustment, ensureInventoryRow } from '../inventory/inventory-adjust.tx';
 import { deriveSalePrice, stockDedupeKey } from './product-inline-edit.util';
+import { redactAuditData } from '../rbac/audit-redact.util';
 
 export class InlineVariationNotFoundError extends Error {
   constructor() {
@@ -113,14 +114,14 @@ export async function applyInlinePrice(tx: InlineTx, input: InlinePriceInput) {
     : { price: input.price, salePrice: sale.salePrice, discountType: input.finalPrice < input.price ? 'FLAT' : 'NONE', discountValue: input.price - input.finalPrice };
   await tx.productVariation.update({ where: { id: input.variationId }, data });
   await tx.auditLog.create({
-    data: {
+    data: redactAuditData({
       actorId: input.actorId,
       action: 'PRODUCT_VARIATION_PRICE_INLINE_UPDATE',
       module: 'products',
       entityId: input.variationId,
       before: { productId: input.productId, price: curPrice, salePrice: cur.salePrice === null ? null : Number(cur.salePrice), discountType: cur.discountType, discountValue: Number(cur.discountValue ?? 0) },
       after: { productId: input.productId, ...data },
-    },
+    }),
   });
   return { changed: true, before: curPrice, after: input.price };
 }

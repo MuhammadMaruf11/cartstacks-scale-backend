@@ -2,6 +2,7 @@
 import { sanitizeDescriptionHtml } from '../../common/utils/description-sanitizer.util';
 import {
   Injectable,
+  Logger,
   NotFoundException,
   ForbiddenException,
   ConflictException,
@@ -18,31 +19,23 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { UpsertSettingDto } from './dto/create-settings.dto';
 import { UpdateSettingDto } from './dto/update-settings.dto';
+import { AuditLogService } from '../rbac/audit-log.service';
+import { sanitizeJobError } from '../../jobs/job-errors';
+import { isValidSettingKey, projectPublicValue, PUBLIC_SETTING_KEYS } from './settings-registry';
+import { recordSettingAuditBestEffort, settingAuditEntry } from './settings-audit.util';
+import { IntegrationVaultService } from '../integration-vault/integration-vault.service';
+import { isReservedVaultKey, VAULT_KEY_PREFIX } from '../integration-vault/integration-credentials';
+import { isReservedPlatformKey } from '../platform-features/feature-keys';
 
 const CACHE_TTL_SECONDS = 300;
+/** Longer than any key the unique index can hold: such a key cannot exist, so it is not looked up. */
+const MAX_LOOKUP_KEY_LENGTH = 2000;
 const cacheKey = (key: string) => `setting:${key}`;
 
-// Only these keys may ever be read without authentication. Everything else
-// (payment_gateway, ecommerce_tracking's secret half, etc.) can hold real
-// credentials and must stay admin-only — the generic key/value model has no
-// per-field access control, so the allowlist is enforced per-key instead.
-const PUBLIC_SETTING_KEYS = new Set([
-  'basic_information',
-  'seo_setup',
-  'social_media_link',
-  'header_setup',
-  'footer_setup',
-  'about_setup',
-  'product_sections',
-  'homepage_layout',
-  'theme_colors',
-  'cookies_agreement',
-  // PHASE 04: only { enabled, sessionTimeoutMinutes } - read by the storefront tracker; holds no secret.
-  'visitor_tracking',
-  'tracking_public',
-  'payment_methods_public',
-  'custom_script',
-]);
+// Only the keys marked `public` in settings-registry.ts may ever be read without authentication (the same 14 keys this file
+// held inline before V1.1.0 Task 06; a test pins the list). Everything else (payment_gateway, ecommerce_tracking's secret half,
+// etc.) can hold real credentials and stays admin-only - the generic key/value model has no per-field access control, so the
+// allowlist is enforced per key.
 
 const THEME_COLOR_DEFAULTS = {
   primaryColor: '#ec4f11', secondaryColor: '#3d265f', tertiaryColor: '#006c49',
@@ -137,10 +130,58 @@ export function sanitizeSettingHtmlFields(value: unknown, depth = 0): unknown {
 
 @Injectable()
 export class SettingsService {
+  private readonly logger = new Logger(SettingsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    // V1.1.0 Task 06: TypeScript-optional so existing construction is unchanged; Nest injects it (SettingsModule imports RbacModule).
+    private readonly auditLog?: AuditLogService,
+    // V1.1.0 Task 07: optional integration credential vault (opt-in via VAULT_ENABLED). When it is not active nothing below changes.
+    private readonly vault?: IntegrationVaultService,
   ) {}
+
+  /** Admin-facing copy of a credential-bearing setting: credential values are replaced by the mask (never plaintext). */
+  private masked<T extends { key: string; value: unknown }>(rec: T): T {
+    return this.vault?.appliesTo(rec.key) ? { ...rec, value: this.vault.maskSettingValue(rec.key, rec.value) } : rec;
+  }
+
+  /** Runs the credential-aware write (vault + site_settings row in ONE transaction) for vault-managed keys. */
+  private async writeVaulted(key: string, value: unknown, role: string | undefined, actorId: string | null) {
+    let afterCommit: () => Promise<void> = () => Promise.resolve();
+    const record = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      // lock BEFORE reading the row: the write plan is computed from it, and on a first write there is no row to lock
+      await this.vault!.lockIntegration(tx, key);
+      const existing = await tx.siteSetting.findUnique({ where: { key } });
+      const plan = await this.vault!.writeSettingValue(tx, key, value, existing?.value, role, actorId);
+      afterCommit = plan.afterCommit;
+      return tx.siteSetting.upsert({ where: { key }, update: { value: plan.storedValue as any }, create: { key, value: plan.storedValue as any } });
+    });
+    await afterCommit();
+    return record;
+  }
+
+  // Settings audit rows are written AFTER the write succeeded and never change its outcome (best-effort, like the other producers).
+  private audit(entry: ReturnType<typeof settingAuditEntry>) {
+    return recordSettingAuditBestEffort(this.auditLog, entry, (m, e) =>
+      this.logger.error(`${m}: ${sanitizeJobError(e)}`),
+    );
+  }
+
+  /**
+   * Read-only snapshot: the audit diff AND "does this key already exist?" (new keys must pass the key-shape check, stored
+   * legacy keys must stay updatable). A failed read never blocks a write by itself: `known: false` reports "could not tell".
+   * A key longer than any storable key (the unique index cannot hold it) is reported as absent without a database round trip.
+   */
+  private async snapshot(key: string): Promise<{ known: boolean; existed: boolean; value: unknown }> {
+    if (key.length > MAX_LOOKUP_KEY_LENGTH) return { known: true, existed: false, value: undefined };
+    try {
+      const row = await this.prisma.siteSetting.findUnique({ where: { key }, select: { value: true } });
+      return row ? { known: true, existed: true, value: row.value } : { known: true, existed: false, value: undefined };
+    } catch {
+      return { known: false, existed: true, value: undefined }; // unknown: audit as an update without a before-state
+    }
+  }
 
   // Homepage layout keys: validated, and the DRAFT is revision-checked under a row
   // lock so two admins saving at once cannot silently overwrite each other
@@ -190,27 +231,52 @@ export class SettingsService {
     }
   }
 
-  async upsert(dto: UpsertSettingDto, role?: string) {
+  /** `actorId` is the AUTHENTICATED user (controller: @CurrentUser('id')); it is never read from the request body. */
+  async upsert(dto: UpsertSettingDto, role?: string, actorId?: string | null) {
+    // V1.1.0 Task 07: the vault's storage namespace is not reachable through the generic settings API.
+    if (isReservedVaultKey(dto.key)) throw new ForbiddenException('This setting key is reserved');
+    // V1.1.0 Task 08: the platform feature configuration is managed only through PlatformFeaturesService
+    if (isReservedPlatformKey(dto.key)) throw new ForbiddenException('This setting key is reserved');
     this.assertThemeRole(dto.key, role);
-    if (isHomeLayoutKey(dto.key)) return this.writeHomepageLayout(dto.key, dto.value);
+    // V1.1.0 Task 06: a NEW key must have a sane shape (unbounded strings used to reach the unique index). A key that is already
+    // stored keeps working through this API even if it predates the rule (legacy / custom keys are never renamed or blocked).
+    const before = await this.snapshot(dto.key);
+    if (!isValidSettingKey(dto.key) && !(before.known && before.existed)) {
+      // new key, or existence could not be determined: enforce the shape (a valid key is never blocked by a failed read)
+      throw new BadRequestException('Setting key may contain only letters, digits and _ . : - (1-100 characters)');
+    }
+    if (isHomeLayoutKey(dto.key)) {
+      const rec = await this.writeHomepageLayout(dto.key, dto.value);
+      await this.audit(settingAuditEntry({ actorId: actorId ?? null, key: dto.key, before: before.value, after: rec.value, existed: before.existed }));
+      return rec;
+    }
     const value = sanitizeSettingHtmlFields(this.checkKnownKey(dto.key, dto.value)) as any;
-    const record = await this.prisma.siteSetting.upsert({
-      where: { key: dto.key },
-      update: { value },
-      create: { key: dto.key, value },
-    });
+    const record = this.vault?.appliesTo(dto.key)
+      ? await this.writeVaulted(dto.key, value, role, actorId ?? null)
+      : await this.prisma.siteSetting.upsert({
+          where: { key: dto.key },
+          update: { value },
+          create: { key: dto.key, value },
+        });
     await this.redis.del(cacheKey(dto.key));
-    return record;
+    await this.audit(settingAuditEntry({ actorId: actorId ?? null, key: dto.key, before: before.value, after: record.value, existed: before.existed }));
+    return this.masked(record);
   }
 
   async findAll() {
-    const data = await this.prisma.siteSetting.findMany({
+    const rows = await this.prisma.siteSetting.findMany({
+      // the vault's encrypted blobs live in this table under a reserved prefix and are never listed
+      where: { NOT: { key: { startsWith: VAULT_KEY_PREFIX } } },
       orderBy: { key: 'asc' },
     });
+    // V1.1.0 Task 08: the platform feature configuration row is not a generic setting (kept out of the query so its shape is unchanged)
+    const data = rows.filter((r) => !isReservedPlatformKey(r.key)).map((r) => this.masked(r));
     return { data, meta: { total: data.length } };
   }
 
   async findByKey(key: string) {
+    if (isReservedVaultKey(key)) throw new NotFoundException(`Setting '${key}' not found`);
+    if (isReservedPlatformKey(key)) throw new NotFoundException(`Setting '${key}' not found`);
     // Single-flight cache-aside: concurrent misses (every page view reads these) share one DB read,
     // and a Redis outage simply reads the database.
     const value = await this.redis.getOrSet(cacheKey(key), CACHE_TTL_SECONDS, async () => {
@@ -218,7 +284,8 @@ export class SettingsService {
       return record ? record.value : null;
     });
     if (value === null || value === undefined) throw new NotFoundException(`Setting '${key}' not found`);
-    return { key, value };
+    // the cache holds the stored row value (mask / legacy); credential values are masked per response, never cached decrypted
+    return this.masked({ key, value });
   }
 
   // Used by the unauthenticated public route — same lookup as findByKey, but
@@ -237,7 +304,9 @@ export class SettingsService {
       throw new ForbiddenException('This setting is not publicly accessible');
     }
     try {
-      return await this.findByKey(key);
+      const found = await this.findByKey(key);
+      // a key that documents its public shape (visitor_tracking) serves only those fields
+      return { key: found.key, value: projectPublicValue(key, found.value) };
     } catch (err) {
       if (err instanceof NotFoundException) {
         return { key, value: null };
@@ -246,29 +315,57 @@ export class SettingsService {
     }
   }
 
-  async update(key: string, dto: UpdateSettingDto, role?: string) {
+  async update(key: string, dto: UpdateSettingDto, role?: string, actorId?: string | null) {
+    if (isReservedVaultKey(key)) throw new NotFoundException(`Setting '${key}' not found`);
+    if (isReservedPlatformKey(key)) throw new NotFoundException(`Setting '${key}' not found`);
     this.assertThemeRole(key, role);
     const existing = await this.prisma.siteSetting.findUnique({
       where: { key },
     });
     if (!existing) throw new NotFoundException(`Setting '${key}' not found`);
-    if (isHomeLayoutKey(key)) return this.writeHomepageLayout(key, dto.value);
+    if (isHomeLayoutKey(key)) {
+      const rec = await this.writeHomepageLayout(key, dto.value);
+      await this.audit(settingAuditEntry({ actorId: actorId ?? null, key, before: existing.value, after: rec.value, existed: true }));
+      return rec;
+    }
 
-    const updated = await this.prisma.siteSetting.update({
-      where: { key },
-      data: { value: sanitizeSettingHtmlFields(this.checkKnownKey(key, dto.value)) as any },
-    });
+    const newValue = sanitizeSettingHtmlFields(this.checkKnownKey(key, dto.value)) as any;
+    const updated = this.vault?.appliesTo(key)
+      ? await this.writeVaulted(key, newValue, role, actorId ?? null)
+      : await this.prisma.siteSetting.update({
+          where: { key },
+          data: { value: newValue },
+        });
     await this.redis.del(cacheKey(key));
-    return updated;
+    await this.audit(settingAuditEntry({ actorId: actorId ?? null, key, before: existing.value, after: updated.value, existed: true }));
+    return this.masked(updated);
   }
 
-  async remove(key: string, role?: string) {
+  async remove(key: string, role?: string, actorId?: string | null) {
+    if (isReservedVaultKey(key)) throw new NotFoundException(`Setting '${key}' not found`);
+    if (isReservedPlatformKey(key)) throw new NotFoundException(`Setting '${key}' not found`);
     this.assertThemeRole(key, role);
     const existing = await this.prisma.siteSetting.findUnique({
       where: { key },
     });
     if (!existing) throw new NotFoundException(`Setting '${key}' not found`);
+    let removed: NonNullable<typeof existing>;
+    if (this.vault?.appliesTo(key)) {
+      // deleting the integration setting also deletes its encrypted credentials, atomically
+      if (role !== 'SUPER_ADMIN') throw new ForbiddenException('Only a Super Admin can delete integration credentials');
+      let afterCommit: () => Promise<void> = () => Promise.resolve();
+      removed = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        afterCommit = await this.vault!.deleteIntegration(tx, key, actorId ?? null);
+        return tx.siteSetting.delete({ where: { key } });
+      });
+      await afterCommit();
+    } else {
+      removed = await this.prisma.siteSetting.delete({ where: { key } });
+    }
+    // V1.1.0 Task 06: invalidate AFTER the row is gone. The old order (cache first, then delete) let a concurrent reader
+    // re-cache the soon-deleted value for up to CACHE_TTL_SECONDS.
     await this.redis.del(cacheKey(key));
-    return this.prisma.siteSetting.delete({ where: { key } });
+    await this.audit(settingAuditEntry({ actorId: actorId ?? null, key, before: existing.value, after: undefined, existed: true }));
+    return this.masked(removed);
   }
 }

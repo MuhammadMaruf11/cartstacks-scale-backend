@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable } from '@nestjs/comm
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { normalizeCampaignFilter, resolveVisitorRetentionCutoff, visitorRetentionConfirmation, visitorRetentionDays } from './visitor-retention.policy';
+import { redactAuditData } from '../../rbac/audit-redact.util';
 
 @Injectable()
 export class VisitorRetentionService {
@@ -77,14 +78,14 @@ export class VisitorRetentionService {
       });
       const sessions = await tx.analyticsSession.deleteMany({ where: eligible });
       await tx.auditLog.create({
-        data: {
+        data: redactAuditData({
           actorId,
           action: 'visitor_analytics.retention_cleanup',
           module: 'visitor_analytics',
           entityId,
           before: { cutoff: cutoff.toISOString(), campaign, retentionDays },
           after: { ...counts, deletedVisitors: visitors.count, deletedSessions: counts.sessions, deletedPageViews: counts.pageViews, deletedEvents: counts.events },
-        },
+        }),
       });
       return {
         success: true,

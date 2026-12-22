@@ -6,6 +6,7 @@ import { cleanText, normalizePage, parseReferrer, sanitizeEvent } from '../visit
 import type { VisitorBulkDeleteDto, VisitorBulkDeletePreviewDto, VisitorDeleteDto, VisitorManagementQueryDto } from './dto/visitor-management-query.dto';
 import { ReportQueryError, resolvePage, resolveReportRange } from './visitor-report.policy';
 import { bulkVisitorDeleteConfirmation, canonicalVisitorIds } from './visitor-management.policy';
+import { redactAuditData } from '../../rbac/audit-redact.util';
 
 const PRODUCT_EVENTS = ['product_view', 'product_click', 'product_compare', 'add_to_cart', 'remove_from_cart'];
 
@@ -91,7 +92,7 @@ export class VisitorManagementService {
       if (JSON.stringify(counts) !== JSON.stringify(expected)) throw new ConflictException('Visitor data changed after preview. Refresh the selection and preview again.');
       const deleted = await tx.analyticsVisitor.deleteMany({ where: { id: { in: visitorIds } } });
       if (deleted.count !== visitorIds.length) throw new ConflictException('The selected visitors changed during deletion.');
-      await tx.auditLog.create({ data: { actorId, action: 'visitor_analytics.visitor_bulk_delete', module: 'visitor_analytics', entityId, before: counts, after: counts } });
+      await tx.auditLog.create({ data: redactAuditData({ actorId, action: 'visitor_analytics.visitor_bulk_delete', module: 'visitor_analytics', entityId, before: counts, after: counts }) });
       return { success: true, deleted: counts, alreadyApplied: false };
     }, { timeout: 20_000, maxWait: 5_000 });
   }
@@ -226,7 +227,7 @@ export class VisitorManagementService {
         throw new ConflictException('Visitor data changed after preview. Reload visitor details before deleting.');
       }
       await tx.analyticsVisitor.delete({ where: { id: visitorId } });
-      await tx.auditLog.create({ data: { actorId, action: 'visitor_analytics.visitor_delete', module: 'visitor_analytics', entityId, before: counts, after: counts } });
+      await tx.auditLog.create({ data: redactAuditData({ actorId, action: 'visitor_analytics.visitor_delete', module: 'visitor_analytics', entityId, before: counts, after: counts }) });
       return { success: true, deleted: counts, alreadyApplied: false };
     }, { timeout: 20_000, maxWait: 5_000 });
   }

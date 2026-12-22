@@ -10,6 +10,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { JobsService } from '../../jobs/jobs.service';
+import { sanitizeErrorText } from '../../common/utils/sanitize-error';
 
 const CHECK_TIMEOUT_MS = 3000;
 
@@ -62,14 +63,36 @@ export class HealthController {
   async ready() {
     const [db, cache, jobs] = await Promise.allSettled([
       withTimeout(this.prisma.$queryRaw`SELECT 1`, 'postgres'),
-      this.redis.enabled ? withTimeout(this.redis.ping(), 'redis') : Promise.resolve(false),
+      this.redis.enabled
+        ? withTimeout(this.redis.ping(), 'redis')
+        : Promise.resolve(false),
       withTimeout(this.jobs.stats(), 'jobs'),
     ]);
 
     const dbOk = db.status === 'fulfilled';
-    const redisState = !this.redis.enabled ? 'disabled' : cache.status === 'fulfilled' && cache.value ? 'up' : 'down';
-    if (!dbOk) this.logger.error(`Readiness: postgres check failed: ${String((db as PromiseRejectedResult).reason)}`);
-    if (redisState === 'down') this.logger.warn('Readiness: redis unavailable (degraded mode, database fallbacks active)');
+    const redisState = !this.redis.enabled
+      ? 'disabled'
+      : cache.status === 'fulfilled' && cache.value
+        ? 'up'
+        : 'down';
+    if (!dbOk)
+      this.safeLog('error', {
+        event: 'health.dependency_failure',
+        dependency: 'postgres',
+        error: sanitizeErrorText(db.reason),
+      });
+    if (redisState === 'down')
+      this.safeLog('warn', {
+        event: 'health.dependency_failure',
+        dependency: 'redis',
+        mode: 'degraded',
+      });
+    if (jobs.status === 'rejected')
+      this.safeLog('error', {
+        event: 'health.dependency_failure',
+        dependency: 'jobs',
+        error: sanitizeErrorText(jobs.reason),
+      });
 
     if (!dbOk) {
       throw new ServiceUnavailableException({
@@ -79,12 +102,14 @@ export class HealthController {
     }
     const stats = jobs.status === 'fulfilled' ? jobs.value : null;
     const dead = stats ? stats.dead : null;
-    const bullFailed = stats && typeof stats.bullFailed === 'number' ? stats.bullFailed : null;
+    const bullFailed =
+      stats && typeof stats.bullFailed === 'number' ? stats.bullFailed : null;
     const unreadable = stats?.bullUnreadable ?? [];
     // Degraded (never 503): Redis down, dead PostgreSQL jobs, failed BullMQ jobs in ANY queue, or a BullMQ queue whose
     // failed count could not be read (so "0 failed" cannot be confirmed).
     const degraded =
       redisState === 'down' ||
+      jobs.status === 'rejected' ||
       (dead ?? 0) > 0 ||
       (bullFailed ?? 0) > 0 ||
       unreadable.length > 0;
@@ -97,9 +122,19 @@ export class HealthController {
         deadJobs: dead,
         queueProvider: stats ? stats.mode : null,
         ...(bullFailed !== null ? { failedBullJobs: bullFailed } : {}),
-        ...(stats?.bullFailedByQueue ? { failedBullJobsByQueue: stats.bullFailedByQueue } : {}),
+        ...(stats?.bullFailedByQueue
+          ? { failedBullJobsByQueue: stats.bullFailedByQueue }
+          : {}),
         ...(unreadable.length > 0 ? { unreadableBullQueues: unreadable } : {}),
       },
     };
+  }
+
+  private safeLog(level: 'error' | 'warn', event: Record<string, string>) {
+    try {
+      this.logger[level](JSON.stringify(event));
+    } catch {
+      // Health reporting must not fail because logging is unavailable.
+    }
   }
 }

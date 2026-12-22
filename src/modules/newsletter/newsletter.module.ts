@@ -13,10 +13,11 @@ import { SubscriberCsvController } from './subscriber-csv/subscriber-csv.control
 import { SubscriberCsvService } from './subscriber-csv/subscriber-csv.service';
 import { EmailModule } from '../email/email.module';
 import { RbacModule } from '../rbac/rbac.module';
+import { PlatformFeaturesModule } from '../platform-features/platform-features.module';
 
 @Module({
   // RbacModule provides AuditLogService (consent changes, imports and campaign actions are audited)
-  imports: [EmailModule, RbacModule],
+  imports: [EmailModule, RbacModule, PlatformFeaturesModule],
   controllers: [NewsletterController, UnsubscribeController, ManualRecipientsController, NewsletterEventsController, SubscriberCsvController],
   providers: [NewsletterService, NewsletterDispatcher, MessagingService, MarketingConsentService, ManualRecipientsService, NewsletterEventsHub, SubscriberCsvService],
   exports: [NewsletterService, MarketingConsentService, MessagingService],

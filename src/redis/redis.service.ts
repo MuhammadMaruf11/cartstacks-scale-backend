@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { raceTimeout } from '../common/utils/race-timeout';
+import { sanitizeJobError } from '../jobs/job-errors';
 import {
   describeRedisUrl,
   isUsableRedisUrl,
@@ -179,7 +180,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     // message only, with any connection string masked
     const msg =
       err instanceof Error
-        ? err.message.replace(/redis(s)?:\/\/\S+/gi, 'redis://***')
+        ? sanitizeJobError(err.message.replace(/redis(s)?:\/\/\S+/gi, 'redis://***'))
         : 'unknown';
     this.logger.warn(`Redis ${what}: ${msg}`);
   }
